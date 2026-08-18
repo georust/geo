@@ -5,6 +5,7 @@
 
 use crate::{Coord, GeoFloat, Rect, coord};
 
+use super::collinear_edges::CollinearEdges;
 use super::node_section::NodeSection;
 use super::polygon_node_converter;
 use super::relate_node::RelateNode;
@@ -35,6 +36,11 @@ impl<F: GeoFloat> NodeSections<F> {
         self.sections.push(section);
     }
 
+    /// Whether this node is in the interior of an edge of either input.
+    pub fn has_proper_section(&self) -> bool {
+        self.sections.iter().any(|ns| ns.is_proper())
+    }
+
     pub fn is_exact(&self) -> bool {
         self.is_exact
     }
@@ -46,6 +52,19 @@ impl<F: GeoFloat> NodeSections<F> {
         } else {
             error_bounds(self.node_pt)
         }
+    }
+
+    /// Adds the sections of the collinear edges that contain this node in
+    /// their interior.
+    pub fn add_collinear_sections(&mut self, collinear_edges: &CollinearEdges<F>) {
+        let collinear_sections: Vec<_> = self
+            .sections
+            .iter()
+            .filter(|ns| ns.is_proper())
+            .flat_map(|ns| collinear_edges.collinear_with(ns))
+            .filter_map(|edge| edge.at_interior_point(self.node_pt))
+            .collect();
+        self.sections.extend(collinear_sections);
     }
 
     /// Adds the sections of another node at the same point.
@@ -60,6 +79,16 @@ impl<F: GeoFloat> NodeSections<F> {
             .iter()
             .filter(|ns| ns.input() == input)
             .find_map(|ns| ns.polygonal_id())
+    }
+
+    /// The ids of the polygonal elements of the given input that have a
+    /// section at this node.
+    pub fn polygonal_ids(&self, input: InputIndex) -> Vec<usize> {
+        let sections = self.sections.iter().filter(|ns| ns.input() == input);
+        let mut ids: Vec<_> = sections.filter_map(|ns| ns.polygonal_id()).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        ids
     }
 
     /// Builds the node with its edges, converting runs of sections that

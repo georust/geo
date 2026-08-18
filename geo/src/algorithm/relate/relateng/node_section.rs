@@ -7,7 +7,7 @@ use std::cmp::Ordering;
 use crate::algorithm::polygon_node_topology::compare_angle;
 use crate::dimensions::Dimensions;
 use crate::relate::geomgraph::node_map::NodeKey;
-use crate::{Coord, GeoFloat, Line};
+use crate::{Coord, GeoFloat, Intersects, Line, Rect};
 
 use super::topology_predicate::InputIndex;
 
@@ -79,6 +79,18 @@ impl<F: GeoFloat> NodeSection<F> {
 
     pub fn node_pt(&self) -> Coord<F> {
         self.node_pt
+    }
+
+    /// This section with its node at `pt`, if `pt` is between the incident
+    /// vertices and is neither of them. `pt` must be on the line through
+    /// them.
+    pub fn at_interior_point(&self, pt: Coord<F>) -> Option<Self> {
+        let (v0, v1) = self.v0.zip(self.v1)?;
+        let is_interior = pt != v0 && pt != v1 && Rect::new(v0, v1).intersects(&pt);
+        is_interior.then(|| Self {
+            node_pt: pt,
+            ..self.clone()
+        })
     }
 
     pub fn id(&self) -> i32 {
