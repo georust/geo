@@ -102,6 +102,23 @@ impl<F: GeoFloat> RelateSegmentString<F> {
         )
     }
 
+    /// Builds the node section that a node in the interior of the given
+    /// segment has. Its node point is a placeholder.
+    pub fn create_edge_section(&self, seg_index: usize) -> NodeSection<F> {
+        let start = self.coord(seg_index);
+        NodeSection::new(
+            self.input,
+            self.dim,
+            self.id,
+            self.ring_id,
+            self.polygonal_id,
+            false,
+            Some(start),
+            start,
+            Some(self.coord(seg_index + 1)),
+        )
+    }
+
     /// The previous vertex before the intersection point, or `None` if none
     /// exists (at the start of an open line).
     fn prev_vertex(&self, seg_index: usize, pt: Coord<F>) -> Option<Coord<F>> {

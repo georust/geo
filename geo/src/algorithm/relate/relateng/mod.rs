@@ -23,6 +23,7 @@ pub(crate) mod collinear_edges;
 pub(crate) mod crossing_point;
 pub(crate) mod dimension_location;
 pub(crate) mod edge_crossing;
+pub(crate) mod edge_segment_intersector;
 pub(crate) mod im_predicate;
 pub(crate) mod linear_boundary;
 pub(crate) mod node_section;
