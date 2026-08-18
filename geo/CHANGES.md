@@ -1,5 +1,15 @@
 # Changes
 
+## Unreleased
+
+- The `Relate` trait and the predicates derived from it (`Contains`, `Within`, `Covers`, `ContainsProperly` where they delegate to relate) are now evaluated by RelateNG, a port of the JTS next-generation relate engine (JTS 1.20 / GEOS 3.13, including post-release fixes). RelateNG evaluates the DE-9IM matrix from local robust segment tests without building a noded topology graph. This fixes a class of robustness failures where a constructed intersection point that is not exactly representable produced incorrect matrices, and adds full support for GeometryCollections (union semantics), which the previous engine rejected for overlapping polygons. Relate on interacting polygon pairs is substantially faster; named predicates short-circuit as soon as their value is known; `PreparedGeometry` caches the relate segment index and point locators across calls.
+  - <https://github.com/georust/geo/issues/1585>
+  - BREAKING: the `Relate` trait gains a required `geometry_cow` method (the trait is not practically implementable outside geo, since `GeometryGraph` has no public constructor).
+  - DEPRECATED: `Relate::geometry_graph` and the `geo::relate::GeometryGraph` re-export; the graph-based engine is no longer used by `relate` and will be removed in a future release.
+  - `PreparedGeometry` also reuses the per-line envelopes, linear boundary points and adjacent-edge locator of linear and mixed geometries, so a repeated `relate` against a prepared linear geometry costs a walk of its elements rather than of its coordinates.
+- `line_intersection::line_intersection` now computes intersection points with double-double extended-precision arithmetic, matching current JTS (`CGAlgorithmsDD.intersection`). Computed points can differ from previous releases by roughly one ULP; the new values match JTS exactly.
+  - <https://github.com/locationtech/jts/pull/989>
+
 ## 0.34.0 - 2026-11.24
 
 - Implement `CoordsIter` for `&[G]` and `&G` where `G: CoordsIter`, so a slice of geometries can be used directly with algorithms built on `CoordsIter`, such as `[polygon1, polygon2].as_slice().convex_hull()`.
