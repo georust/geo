@@ -1,6 +1,7 @@
 use super::*;
 use crate::geometry::*;
-use crate::{coord, line_string, polygon};
+use crate::kernels::Orientation;
+use crate::{CoordsIter, GeoNum, IsConvex, Relate, coord, line_string, polygon, wkt};
 
 #[test]
 fn test_zero_points() {
@@ -332,4 +333,68 @@ fn convex_hull_of_polygon_slice() {
     // A slice of references works too, through the `CoordsIter` impl for `&G`.
     let refs = [&polygons[0], &polygons[1]];
     assert_eq!(refs.as_slice().convex_hull(), expected);
+}
+
+// https://github.com/georust/geo/issues/1566
+#[test]
+fn convex_hull_at_large_magnitudes() {
+    let points = wkt!(MULTIPOINT(0.0 0.0,-1.0 9150170671525436.0,63.0 0.0,0.0 1.0));
+    let hull = points.convex_hull();
+
+    // (0, 1) lies inside the triangle formed by the other three.
+    let expected =
+        wkt!(POLYGON((-1.0 9150170671525436.0,0.0 0.0,63.0 0.0,-1.0 9150170671525436.0)));
+    assert!(hull.relate(&expected).is_equal_topo());
+
+    // No input point may lie outside an edge of its own hull.
+    for edge in hull.exterior().lines() {
+        for point in &points {
+            assert_ne!(
+                <f64 as GeoNum>::Ker::orient2d(edge.start, edge.end, point.0),
+                Orientation::Clockwise
+            );
+        }
+    }
+
+    // The indices agree with the coords they name.
+    let coords: Vec<_> = points.exterior_coords_iter().collect();
+    let by_index: LineString<f64> = points
+        .convex_hull_idx()
+        .iter()
+        .map(|i| coords[*i])
+        .collect();
+    assert_eq!(&by_index, hull.exterior());
+}
+
+// The inner product ranks (-11 0.9999999999999892) farthest from the long edge, but
+// the two points on either side of it are farther. The ring then has no repeated
+// vertex, only a reflex one.
+#[test]
+fn convex_hull_with_near_tied_farthest_points() {
+    let points = wkt!(MULTIPOINT(
+        -1000000000000000.0 -1.0,
+        1000000000000000.0 1.0,
+        -31.0 0.9999999999999695,
+        8.375 1.0000000000000084,
+        -11.0 0.9999999999999892
+    ));
+    let hull = points.convex_hull();
+    assert!(hull.exterior().is_strictly_ccw_convex());
+
+    let expected = wkt!(POLYGON((
+        -1000000000000000.0 -1.0,
+        1000000000000000.0 1.0,
+        8.375 1.0000000000000084,
+        -31.0 0.9999999999999695,
+        -1000000000000000.0 -1.0
+    )));
+    assert!(hull.relate(&expected).is_equal_topo());
+
+    let coords: Vec<_> = points.exterior_coords_iter().collect();
+    let by_index: LineString<f64> = points
+        .convex_hull_idx()
+        .iter()
+        .map(|i| coords[*i])
+        .collect();
+    assert_eq!(&by_index, hull.exterior());
 }
