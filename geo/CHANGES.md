@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Speed up `FrechetDistance` about twofold: keep the dependency between neighbouring cells in a register.
+
 - Speed up `Euclidean` distance between points and coordinates about twofold: use `sqrt(dx² + dy²)`, and use `hypot` only where the sum of squares overflows or underflows. `HausdorffDistance` becomes about 30% faster.
 
 - FIX: `ChamberlainDuquetteArea` now subtracts the area of a polygon's holes whatever their winding order. Previously, a hole wound opposite to the exterior was added.
