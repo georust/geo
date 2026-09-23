@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Speed up `FrechetDistance` about twofold: keep the dependency between neighbouring cells in a register.
+
 - Speed up `Euclidean` distance between points and coordinates about twofold: use `sqrt(dx² + dy²)`, and use `hypot` only where the sum of squares overflows or underflows. `HausdorffDistance` becomes about 30% faster.
 
 ## 0.34.0 - 2026-11.24
