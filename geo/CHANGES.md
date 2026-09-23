@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Speed up `Euclidean` distance between points and coordinates about twofold: use `sqrt(dx² + dy²)`, and use `hypot` only where the sum of squares overflows or underflows. `HausdorffDistance` becomes about 30% faster.
+
 - FIX: `ChamberlainDuquetteArea` now subtracts the area of a polygon's holes whatever their winding order. Previously, a hole wound opposite to the exterior was added.
   - <https://github.com/georust/geo/issues/1657>
 - FIX: `triangle_winding_order` uses the robust orientation predicate, so it agrees with `Winding::winding_order`. It used to return `Some(Clockwise)` for some degenerate triangles, such as one with two identical vertices, and could get the winding of a nearly collinear triangle wrong.
