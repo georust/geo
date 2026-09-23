@@ -1,5 +1,9 @@
 # Changes
 
+## Unreleased
+
+- Speed up `Euclidean` distance between points and coordinates about twofold: use `sqrt(dx² + dy²)`, and use `hypot` only where the sum of squares overflows or underflows. `HausdorffDistance` becomes about 30% faster.
+
 ## 0.34.0 - 2026-11.24
 
 - Implement `CoordsIter` for `&[G]` and `&G` where `G: CoordsIter`, so a slice of geometries can be used directly with algorithms built on `CoordsIter`, such as `[polygon1, polygon2].as_slice().convex_hull()`.
