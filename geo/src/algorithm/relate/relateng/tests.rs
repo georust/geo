@@ -937,6 +937,528 @@ mod relate_ng_test {
     }
 }
 
+// Tests ported from JTS RelateNGRobustnessTest.java: reported cases with
+// robustness issues.
+mod relate_ng_robustness_test {
+    use super::*;
+
+    //--------------------------------------------------------
+    //  GeometryCollection semantics
+    //--------------------------------------------------------
+
+    // See https://github.com/libgeos/geos/issues/1033
+    #[test]
+    fn test_geos_1033() {
+        check_contains_within(
+            "POLYGON((1 0,0 4,2 2,1 0))",
+            "GEOMETRYCOLLECTION(POINT(2 2),POINT(1 0),LINESTRING(1 2,1 1))",
+            true,
+        );
+    }
+
+    // https://github.com/libgeos/geos/issues/1027
+    #[test]
+    fn test_geos_1027() {
+        check_covers_covered_by(
+            "MULTIPOLYGON (((0 0, 3 0, 3 3, 0 3, 0 0)))",
+            "GEOMETRYCOLLECTION ( LINESTRING (1 2, 1 1), POINT (0 0))",
+            true,
+        );
+    }
+
+    // https://github.com/libgeos/geos/issues/1022
+    #[test]
+    fn test_geos_1022() {
+        check_crosses(
+            "GEOMETRYCOLLECTION (POINT (7 1), LINESTRING (6 5, 6 4))",
+            "POLYGON ((7 1, 1 3, 3 9, 7 1))",
+            false,
+        );
+    }
+
+    // https://github.com/libgeos/geos/issues/1011
+    #[test]
+    fn test_geos_1011() {
+        let a = "LINESTRING(75 15,55 43)";
+        let b = "GEOMETRYCOLLECTION(POLYGON EMPTY,LINESTRING(75 15,55 43))";
+        check_covers_covered_by(a, b, true);
+        check_equals(a, b, true);
+    }
+
+    // https://github.com/libgeos/geos/issues/983
+    #[test]
+    fn test_geos_983() {
+        let a = "POINT(0 0)";
+        let b = "GEOMETRYCOLLECTION(POINT (1 1), LINESTRING (1 1, 2 2))";
+        check_intersects_disjoint(a, b, false);
+    }
+
+    // https://github.com/libgeos/geos/issues/982
+    #[test]
+    fn test_geos_982() {
+        let a = "POINT(0 0)";
+        let b1 = "GEOMETRYCOLLECTION(POINT(0 0), LINESTRING(0 0, 1 0))";
+        check_contains_within(b1, a, false);
+        check_covers_covered_by(b1, a, true);
+
+        let b2 = "GEOMETRYCOLLECTION(LINESTRING(0 0, 1 0), POINT(0 0))";
+        check_contains_within(b2, a, false);
+        check_covers_covered_by(b2, a, true);
+    }
+
+    // https://github.com/libgeos/geos/issues/981
+    #[test]
+    fn test_geos_981() {
+        let a = "POINT(0 0)";
+        let b = "GEOMETRYCOLLECTION(LINESTRING(0 1, 0 0), POINT(0 0))";
+        check_relate_matches(b, a, intersection_matrix_pattern::CONTAINS_PROPERLY, false);
+    }
+
+    //--------------------------------------------------------
+    //  Noding robustness problems
+    //--------------------------------------------------------
+
+    // https://github.com/libgeos/geos/issues/1053
+    #[test]
+    fn test_geos_1053() {
+        let a = "MULTILINESTRING((2 4, 10 10),(15 10,10 5,5 10))";
+        let b = "MULTILINESTRING((2 4, 10 10))";
+        check_relate(a, b, "1F1F00FF2");
+    }
+
+    // https://github.com/libgeos/geos/issues/968
+    #[test]
+    fn test_geos_968() {
+        let a2 = "LINESTRING(10 0, 0 20)";
+        let b2 = "POINT (9 2)";
+        check_covers_covered_by(a2, b2, true);
+    }
+
+    // JTS xtestGEOS_968_2 is disabled upstream ("this case doesn't work
+    // due to numeric rounding for Orientation test") and is not ported.
+
+    // https://github.com/libgeos/geos/issues/933
+    #[test]
+    fn test_geos_933() {
+        let a = "LINESTRING (0 0, 1 1)";
+        let b = "LINESTRING (0.2 0.2, 0.5 0.5)";
+        check_covers_covered_by(a, b, true);
+    }
+
+    // https://github.com/libgeos/geos/issues/740
+    #[test]
+    fn test_geos_740() {
+        let a = "POLYGON ((1454700 -331500, 1455100 -330700, 1455466.6191038645 -331281.94727476506, 1455467.8182005754 -331293.26796732045, 1454700 -331500))";
+        let b = "LINESTRING (1455389.376551584 -331255.3803222172, 1455467.2422460222 -331287.83037053316)";
+        check_contains_within(a, b, false);
+    }
+
+    //--------------------------------------------------------
+    //  Robustness failures (TopologyException in old code)
+    //--------------------------------------------------------
+
+    // https://github.com/libgeos/geos/issues/766
+    #[test]
+    fn test_geos_766() {
+        let a = "POLYGON ((26639.240191093646 6039.3615818717535, 26639.240191093646 5889.361620883223, 28000.000095100608 5889.362081553552, 28000.000095100608 6039.361620882992, 28700.00019021402 6039.361620882992, 28700.00019021402 5889.361822800367, 29899.538842431968 5889.362160452064, 32465.59665091549 5889.362882757903, 32969.2837182586 -1313.697771558439, 31715.832811969216 -1489.87008918589, 31681.039836323587 -1242.3030298361555, 32279.3890331618 -1158.210534269224, 32237.63710287376 -861.1301136466199, 32682.89764107368 -802.0828534499739, 32247.445200905553 5439.292852892075, 31797.06861513178 5439.292852892075, 31797.06861513178 5639.36178850523, 29899.538849750803 5639.361268079038, 26167.69458275995 5639.3602445643955, 26379.03654594742 2617.0293071870683, 26778.062167926924 2644.9318977193907, 26792.01346261031 2445.419086759444, 26193.472956813417 2403.5650586598513, 25939.238114175267 6039.361685403233, 26639.240191093646 6039.3615818717535), (32682.89764107368 -802.0828534499738, 32682.89764107378 -802.0828534499669, 32247.445200905655 5439.292852892082, 32247.445200905553 5439.292852892075, 32682.89764107368 -802.0828534499738))";
+        let b = "POLYGON ((32450.100392347143 5889.362314133216, 32050.104955691 5891.272957209961, 32100.021071878822 16341.272221116333, 32500.016508656867 16339.361578039587, 32450.100392347143 5889.362314133216))";
+        check_intersects_disjoint(a, b, true);
+    }
+
+    // https://github.com/libgeos/geos/issues/1026
+    #[test]
+    fn test_geos_1026() {
+        let a = "POLYGON((335645.7810000004 5677846.65,335648.6579999998 5677845.801999999,335650.8630842535 5677845.143617179,335650.77673334075 5677844.7250704905,335642.90299999993 5677847.498,335645.7810000004 5677846.65))";
+        let b = "POLYGON((335642.903 5677847.498,335642.894 5677847.459,335645.92 5677846.69,335647.378 5677852.523,335644.403 5677853.285,335644.374 5677853.293,335642.903 5677847.498))";
+        check_touches(a, b, false);
+    }
+
+    // https://github.com/locationtech/jts/issues/1051
+    #[test]
+    fn test_jts_1051() {
+        let a = "POLYGON ((414188.5999999999 6422867.1, 414193.7 6422866.5, 414205.1 6422859.4, 414223.7 6422846.8, 414229.6 6422843.2, 414235.2 6422835.4, 414224.7 6422837.9, 414219.4 6422842.1, 414210.9 6422849, 414199.2 6422857.6, 414191.1 6422863.4, 414188.5999999999 6422867.1))";
+        let b = "LINESTRING (414187.2 6422831.6, 414179 6422836.1, 414182.2 6422841.8, 414176.7 6422844, 414184.5 6422859.5, 414188.6 6422867.1)";
+        check_intersects_disjoint(a, b, true);
+    }
+
+    // https://trac.osgeo.org/postgis/ticket/5362
+    #[test]
+    fn test_postgis_5362() {
+        let a = "POLYGON ((-707259.66 -1121493.36, -707205.9 -1121605.808, -707310.5388 -1121540.5446, -707318.8200000001 -1121533.21, -707259.66 -1121493.36))";
+        let b = "POLYGON ((-707356.18 -1121550.69, -707332.82 -1121536.63, -707318.82 -1121533.21, -707321.72 -1121535.08, -707327.4 -1121539.21, -707356.18 -1121550.69))";
+        // JTS expects 2F2101212, from the rounded intersection point.
+        check_relate(a, b, "212101212");
+        check_intersects_disjoint(a, b, true);
+    }
+
+    //--------------------------------------------------------
+    //  Topological Inconsistency
+    //--------------------------------------------------------
+
+    // https://github.com/libgeos/geos/issues/1064
+    #[test]
+    fn test_geos_1064() {
+        let a = "LINESTRING (16.330791631988802 68.75635661578073, 16.332533372319826 68.75496886016562)";
+        let b =
+            "LINESTRING (16.30641253121884 68.75189557630306, 16.33167771310482 68.75565061843871)";
+        // JTS expects F01FF0102, from the rounded intersection point.
+        check_relate(a, b, "0F1FF0102");
+    }
+
+    // https://github.com/locationtech/jts/issues/396
+    #[test]
+    fn test_jts_396() {
+        let a = "LINESTRING (1 0, 0 2, 0 0, 2 2)";
+        let b = "LINESTRING (0 0, 2 2)";
+        check_relate(a, b, "101F00FF2");
+        check_covers_covered_by(a, b, true);
+    }
+
+    // https://github.com/locationtech/jts/issues/270
+    #[test]
+    fn test_jts_270() {
+        let a = "LINESTRING(0.0 0.0, -10.0 1.2246467991473533E-15)";
+        let b = "LINESTRING(-9.999143275740073 -0.13089595571333978, -10.0 1.0535676356486768E-13)";
+        // JTS expects FF10F0102, from the rounded intersection point.
+        check_relate(a, b, "0F1FF0102");
+        check_intersects_disjoint(a, b, true);
+    }
+
+    // https://gis.stackexchange.com/questions/484691
+    #[test]
+    fn test_gisse_484691() {
+        let a = "POLYGON ((1.839012980156925 43.169860517728324, 1.838983490127865 43.169860200336274, 1.838898525601717 43.169868281549725, 1.838918565176068 43.1699719478626, 1.838920733577112 43.16998636433192, 1.838978629555589 43.16997979090823, 1.838982586839382 43.169966339940714, 1.838974943184281 43.169918580432174, 1.839020497362873 43.169914572864634, 1.839012980156925 43.169860517728324))";
+        let b = "POLYGON ((1.8391355300979277 43.16987802887805, 1.83913336164737 43.16986361241434, 1.8390129801569248 43.169860517728324, 1.8390790978572837 43.16987292371998, 1.8390909520103162 43.16995581178317, 1.8391377530291442 43.16995091801345, 1.8391293863398452 43.16987796276235, 1.8391355300979277 43.16987802887805))";
+        // JTS expects 2F2101212, from the rounded intersection point.
+        check_relate(a, b, "212101212");
+        check_intersects_disjoint(a, b, true);
+    }
+}
+
+// Tests ported from JTS RelateNGGCTest.java: GeometryCollection inputs
+// with union semantics.
+mod relate_ng_gc_test {
+    use super::*;
+
+    #[test]
+    fn test_dimension_with_empty() {
+        let a = "LINESTRING(0 0, 1 1)";
+        let b = "GEOMETRYCOLLECTION(POLYGON EMPTY,LINESTRING(0 0, 1 1))";
+        check_covers_covered_by(a, b, true);
+        check_equals(a, b, true);
+    }
+
+    // See https://github.com/libgeos/geos/issues/1027
+    #[test]
+    fn test_mp_glp_geos1027() {
+        let a = "MULTIPOLYGON (((0 0, 3 0, 3 3, 0 3, 0 0)))";
+        let b = "GEOMETRYCOLLECTION ( LINESTRING (1 2, 1 1), POINT (0 0))";
+        check_relate(a, b, "1020F1FF2");
+        check_intersects_disjoint(a, b, true);
+        check_contains_within(a, b, true);
+        check_crosses(a, b, false);
+        check_equals(a, b, false);
+    }
+
+    // See https://github.com/libgeos/geos/issues/1022
+    #[test]
+    fn test_gpl_a() {
+        let a = "GEOMETRYCOLLECTION (POINT (7 1), LINESTRING (6 5, 6 4))";
+        let b = "POLYGON ((7 1, 1 3, 3 9, 7 1))";
+        check_relate(a, b, "F01FF0212");
+        check_intersects_disjoint(a, b, true);
+        check_contains_within(a, b, false);
+        check_crosses(a, b, false);
+        check_touches(a, b, true);
+        check_equals(a, b, false);
+    }
+
+    // See https://github.com/libgeos/geos/issues/982
+    #[test]
+    fn test_p_gpl() {
+        let a = "POINT(0 0)";
+        let b = "GEOMETRYCOLLECTION(POINT(0 0), LINESTRING(0 0, 1 0))";
+        check_relate(a, b, "F0FFFF102");
+        check_intersects_disjoint(a, b, true);
+        check_contains_within(a, b, false);
+        check_crosses(a, b, false);
+        check_touches(a, b, true);
+        check_equals(a, b, false);
+    }
+
+    #[test]
+    fn test_line_in_overlapping_polygons_touching_interior_edge() {
+        let a = "LINESTRING (3 7, 7 3)";
+        let b = "GEOMETRYCOLLECTION (POLYGON ((1 9, 7 9, 7 3, 1 3, 1 9)), POLYGON ((9 1, 3 1, 3 7, 9 7, 9 1)))";
+        check_relate(a, b, "1FF0FF212");
+        check_contains_within(b, a, true);
+    }
+
+    #[test]
+    fn test_line_in_overlapping_polygons_crossing_interior_edge_at_vertex() {
+        let a = "LINESTRING (2 2, 8 8)";
+        let b = "GEOMETRYCOLLECTION (POLYGON ((1 1, 1 7, 7 7, 7 1, 1 1)), POLYGON ((9 9, 9 3, 3 3, 3 9, 9 9)))";
+        check_relate(a, b, "1FF0FF212");
+        check_contains_within(b, a, true);
+    }
+
+    #[test]
+    fn test_line_in_overlapping_polygons_crossing_interior_edge_proper() {
+        let a = "LINESTRING (2 4, 6 8)";
+        let b = "GEOMETRYCOLLECTION (POLYGON ((1 1, 1 7, 7 7, 7 1, 1 1)), POLYGON ((9 9, 9 3, 3 3, 3 9, 9 9)))";
+        check_relate(a, b, "1FF0FF212");
+        check_contains_within(b, a, true);
+    }
+
+    #[test]
+    fn test_polygon_in_overlapping_polygons_touching_boundaries() {
+        let a = "GEOMETRYCOLLECTION (POLYGON ((1 9, 6 9, 6 4, 1 4, 1 9)), POLYGON ((9 1, 4 1, 4 6, 9 6, 9 1)) )";
+        let b = "POLYGON ((2 6, 6 2, 8 4, 4 8, 2 6))";
+        check_relate(a, b, "212F01FF2");
+        check_contains_within(a, b, true);
+    }
+
+    #[test]
+    fn test_line_in_overlapping_polygons_boundaries() {
+        let a = "LINESTRING (1 6, 9 6, 9 1, 1 1, 1 6)";
+        let b = "GEOMETRYCOLLECTION (POLYGON ((1 1, 1 6, 6 6, 6 1, 1 1)), POLYGON ((9 1, 4 1, 4 6, 9 6, 9 1)))";
+        check_relate(a, b, "F1FFFF2F2");
+        check_contains_within(a, b, false);
+        check_covers_covered_by(a, b, false);
+        check_covers_covered_by(b, a, true);
+    }
+
+    #[test]
+    fn test_line_covers_overlapping_polygons_boundaries() {
+        let a = "LINESTRING (1 6, 9 6, 9 1, 1 1, 1 6)";
+        let b = "GEOMETRYCOLLECTION (POLYGON ((1 1, 1 6, 6 6, 6 1, 1 1)), POLYGON ((9 1, 4 1, 4 6, 9 6, 9 1)))";
+        check_relate(a, b, "F1FFFF2F2");
+        check_contains_within(b, a, false);
+        check_covers_covered_by(b, a, true);
+    }
+
+    #[test]
+    fn test_adjacent_polygons_contained_in_adjacent_polygons() {
+        let a = "GEOMETRYCOLLECTION (POLYGON ((2 2, 2 5, 4 5, 4 2, 2 2)), POLYGON ((8 2, 4 3, 4 4, 8 5, 8 2)))";
+        let b = "GEOMETRYCOLLECTION (POLYGON ((1 1, 1 6, 4 6, 4 1, 1 1)), POLYGON ((9 1, 4 1, 4 6, 9 6, 9 1)))";
+        check_relate(a, b, "2FF1FF212");
+        check_contains_within(b, a, true);
+        check_covers_covered_by(b, a, true);
+    }
+
+    #[test]
+    fn test_gc_multi_polygon_intersects_polygon() {
+        let a = "POLYGON ((2 5, 3 5, 3 3, 2 3, 2 5))";
+        let b = "GEOMETRYCOLLECTION (MULTIPOLYGON (((1 4, 4 4, 4 1, 1 1, 1 4)), ((5 4, 8 4, 8 1, 5 1, 5 4))))";
+        check_relate(a, b, "212101212");
+        check_intersects_disjoint(a, b, true);
+        check_covers_covered_by(b, a, false);
+    }
+
+    #[test]
+    fn test_polygon_contains_gc_multi_polygon_element() {
+        let a = "POLYGON ((0 5, 4 5, 4 1, 0 1, 0 5))";
+        let b = "GEOMETRYCOLLECTION (MULTIPOLYGON (((1 4, 3 4, 3 2, 1 2, 1 4)), ((6 4, 8 4, 8 2, 6 2, 6 4))))";
+        check_relate(a, b, "212FF1212");
+        check_intersects_disjoint(a, b, true);
+        check_covers_covered_by(b, a, false);
+    }
+
+    /// Demonstrates the need for assigning computed nodes to their rings,
+    /// so that subsequent point-in-polygon testing can report the node as
+    /// being on the ring boundary.
+    #[test]
+    fn test_polygon_overlapping_gc_polygon() {
+        let a = "GEOMETRYCOLLECTION (POLYGON ((18.6 40.8, 16.8825 39.618567, 16.9319 39.5461, 17.10985 39.485133, 16.6143 38.4302, 16.43145 38.313267, 16.2 37.5, 14.8 37.8, 14.96475 40.474933, 18.6 40.8)))";
+        let b = "POLYGON ((16.3649953125 38.37219358064516, 16.3649953125 39.545924774193544, 17.949465625000002 39.545924774193544, 17.949465625000002 38.37219358064516, 16.3649953125 38.37219358064516))";
+        check_relate(b, a, "212101212");
+        check_relate(a, b, "212101212");
+        check_intersects_disjoint(a, b, true);
+        check_covers_covered_by(a, b, false);
+    }
+
+    const WKT_ADJACENT_POLYS: &str = "GEOMETRYCOLLECTION (POLYGON ((5 5, 2 9, 9 9, 9 5, 5 5)), POLYGON ((3 1, 5 5, 9 5, 9 1, 3 1)), POLYGON ((1 9, 2 9, 5 5, 3 1, 1 1, 1 9)))";
+
+    #[test]
+    fn test_adj_polygons_cover_polygon_with_endpoint_inside() {
+        let a = WKT_ADJACENT_POLYS;
+        let b = "POLYGON ((3 7, 7 7, 7 3, 3 3, 3 7))";
+        check_relate(b, a, "2FF1FF212");
+        check_relate(a, b, "212FF1FF2");
+        check_intersects_disjoint(a, b, true);
+        check_covers_covered_by(a, b, true);
+    }
+
+    #[test]
+    fn test_adj_polygons_cover_point_at_node() {
+        let a = WKT_ADJACENT_POLYS;
+        let b = "POINT (5 5)";
+        check_relate(b, a, "0FFFFF212");
+        check_relate(a, b, "0F2FF1FF2");
+        check_intersects_disjoint(a, b, true);
+        check_covers_covered_by(a, b, true);
+    }
+
+    #[test]
+    fn test_adj_polygons_cover_point_on_edge() {
+        let a = WKT_ADJACENT_POLYS;
+        let b = "POINT (7 5)";
+        check_relate(b, a, "0FFFFF212");
+        check_relate(a, b, "0F2FF1FF2");
+        check_intersects_disjoint(a, b, true);
+        check_covers_covered_by(a, b, true);
+    }
+
+    #[test]
+    fn test_adj_polygons_containing_polygon_touching_interior_endpoint() {
+        let a = WKT_ADJACENT_POLYS;
+        let b = "POLYGON ((5 5, 7 5, 7 3, 5 3, 5 5))";
+        check_relate(a, b, "212FF1FF2");
+        check_intersects_disjoint(a, b, true);
+        check_covers_covered_by(a, b, true);
+    }
+
+    #[test]
+    fn test_adj_polygons_overlapped_by_polygon_with_hole() {
+        let a = WKT_ADJACENT_POLYS;
+        let b = "POLYGON ((0 10, 10 10, 10 0, 0 0, 0 10), (2 8, 8 8, 8 2, 2 2, 2 8))";
+        check_relate(a, b, "2121FF212");
+        check_intersects_disjoint(a, b, true);
+        check_covers_covered_by(a, b, false);
+    }
+
+    #[test]
+    fn test_adj_polygons_containing_line() {
+        let a = WKT_ADJACENT_POLYS;
+        let b = "LINESTRING (5 5, 7 7)";
+        check_relate(a, b, "102FF1FF2");
+        check_intersects_disjoint(a, b, true);
+        check_covers_covered_by(a, b, true);
+    }
+
+    #[test]
+    fn test_adj_polygons_containing_line_and_point() {
+        let a = WKT_ADJACENT_POLYS;
+        let b = "GEOMETRYCOLLECTION (POINT (5 5), LINESTRING (5 7, 7 7))";
+        check_relate(a, b, "102FF1FF2");
+        check_intersects_disjoint(a, b, true);
+        check_covers_covered_by(a, b, true);
+    }
+
+    // JTS testEmptyMultiPointElements uses MULTIPOINT (EMPTY, (5 5)),
+    // which geo cannot represent (a MultiPoint cannot hold an empty
+    // Point); the test is not ported.
+
+    #[test]
+    fn test_polygon_containing_points_in_boundary() {
+        let a = "POLYGON ((0 0, 0 10, 10 10, 10 0, 0 0))";
+        let b = "GEOMETRYCOLLECTION (POLYGON ((0 0, 10 0, 10 10, 0 10, 0 0)), MULTIPOINT ((0 2), (0 5)))";
+        check_equals(a, b, true);
+    }
+
+    #[test]
+    fn test_polygon_containing_line_in_boundary() {
+        let a = "POLYGON ((0 0, 0 10, 10 10, 10 0, 0 0))";
+        let b =
+            "GEOMETRYCOLLECTION (POLYGON ((0 0, 10 0, 10 10, 0 10, 0 0)), LINESTRING (0 2, 0 5))";
+        check_equals(a, b, true);
+        check_contains_within(a, b, true);
+        check_covers_covered_by(a, b, true);
+        check_contains_within(b, a, true);
+        check_covers_covered_by(b, a, true);
+    }
+
+    #[test]
+    fn test_polygon_containing_line_in_boundary_and_interior() {
+        let a = "POLYGON ((0 0, 0 10, 10 10, 10 0, 0 0))";
+        let b = "GEOMETRYCOLLECTION (POLYGON ((0 0, 10 0, 10 10, 0 10, 0 0)), LINESTRING (0 2, 0 5, 5 5))";
+        check_equals(a, b, true);
+        check_contains_within(a, b, true);
+        check_covers_covered_by(a, b, true);
+        check_contains_within(b, a, true);
+        check_covers_covered_by(b, a, true);
+    }
+}
+
+// The Mod-2 (OGC SFS) assertions of JTS RelateNGBoundaryNodeRuleTest.java.
+// The EndPoint / MonoValent / MultiValent rule assertions are not ported:
+// this port supports the Mod-2 rule only.
+// testMultiLineStringSelfIntTouchAtEndpoint has only an EndPoint-rule
+// assertion and is omitted entirely.
+mod relate_ng_boundary_node_rule_test {
+    use super::*;
+
+    #[test]
+    fn test_line_string_self_int_touch_at_endpoint() {
+        let a = "LINESTRING (20 20, 100 100, 100 20, 20 100)";
+        let b = "LINESTRING (60 60, 20 60)";
+        check_relate(a, b, "F01FF0102");
+    }
+
+    #[test]
+    fn test_multi_line_string_touch_at_endpoint() {
+        let a = "MULTILINESTRING ((0 0, 10 10), (10 10, 20 20))";
+        let b = "LINESTRING (10 10, 20 0)";
+        // Under Mod-2 the A touch point is not a boundary:
+        // A.int / B.bdy = 0.
+        check_relate(a, b, "F01FF0102");
+    }
+
+    #[test]
+    fn test_multi_line_string_closed_touch_at_endpoint() {
+        let a = "MULTILINESTRING ((0 0, 10 10), (10 10, 0 20, 0 0))";
+        let b = "LINESTRING (10 10, 20 0)";
+        // Under Mod-2, A has no boundary: A.int / B.bdy = 0.
+        check_relate(a, b, "F01FFF102");
+    }
+
+    #[test]
+    fn test_line_ring_touch_at_endpoints() {
+        let a = "LINESTRING (20 100, 20 220, 120 100, 20 100)";
+        let b = "LINESTRING (20 20, 20 100)";
+        // Under Mod-2, A has no boundary: A.int / B.bdy = 0.
+        check_relate(a, b, "F01FFF102");
+    }
+
+    #[test]
+    fn test_line_ring_touch_at_endpoint_and_interior() {
+        let a = "LINESTRING (20 100, 20 220, 120 100, 20 100)";
+        let b = "LINESTRING (20 20, 40 100)";
+        check_relate(a, b, "F01FFF102");
+    }
+
+    #[test]
+    fn test_polygon_empty_ring() {
+        let a = "POLYGON EMPTY";
+        let b = "LINESTRING (20 100, 20 220, 120 100, 20 100)";
+        // A closed line has no boundary under the SFS rule.
+        check_relate(a, b, "FFFFFF1F2");
+    }
+
+    #[test]
+    fn test_polygon_empty_multi_line_string_closed() {
+        let a = "POLYGON EMPTY";
+        let b = "MULTILINESTRING ((0 0, 0 1), (0 1, 1 1, 1 0, 0 0))";
+        check_relate(a, b, "FFFFFF1F2");
+    }
+
+    #[test]
+    fn test_polygon_equal_rotated() {
+        let a = "POLYGON ((0 0, 140 0, 140 140, 0 140, 0 0))";
+        let b = "POLYGON ((140 0, 0 0, 0 140, 140 140, 140 0))";
+        // The boundary node rule only considers linear endpoints, so the
+        // result is the same for all rules.
+        check_relate(a, b, "2FFF1FFF2");
+    }
+
+    #[test]
+    fn test_line_string_interior_touch_multivalent() {
+        let a = "POLYGON EMPTY";
+        let b = "MULTILINESTRING ((0 0, 0 1), (0 1, 1 1, 1 0, 0 0))";
+        check_relate(a, b, "FFFFFF1F2");
+    }
+}
+
 // Not from JTS: pins the full matrices of envelope-disjoint pairs, which
 // are served by the envelope fast-rejection path in
 // `RelateGeometry::locate_with_dim`.
@@ -1240,4 +1762,171 @@ fn collection_with_an_empty_interior() {
     let equal: IntersectionMatrix = "2FFF1FFF2".parse().unwrap();
     assert_eq!(relate_ng::relate(&ca, &cb), equal);
     assert_eq!(relate_ng::relate(&cb, &ca), equal);
+}
+
+fn check_geometries(
+    a: impl Into<Geometry>,
+    b: impl Into<Geometry>,
+    expected: &str,
+    expected_swapped: &str,
+) {
+    let (a, b) = (a.into(), b.into());
+    for (a, b, expected) in [(&a, &b, expected), (&b, &a, expected_swapped)] {
+        let expected: IntersectionMatrix = expected.parse().unwrap();
+        let actual = relate_ng::relate(&a.into(), &b.into());
+        assert_eq!(actual, expected, "A = {a:?}, B = {b:?}");
+        check_prepared_geometry(a, b);
+    }
+}
+
+/// A `Rect` or a `Triangle` without an area is a line or a point.
+mod flat_shapes {
+    use super::*;
+    use crate::wkt;
+
+    #[test]
+    fn rect_in_a_polygon() {
+        let square = wkt!(POLYGON ((0. 0., 8. 0., 8. 8., 0. 8., 0. 0.)));
+        check_geometries(wkt!(RECT (4. 0., 4. 4.)), square, "1FF00F212", "102F01FF2");
+    }
+
+    #[test]
+    fn rect_on_a_line() {
+        let line = wkt!(LINESTRING (0. 4., 8. 4.));
+        check_geometries(wkt!(RECT (0. 4., 4. 4.)), line, "1FF00F102", "101F00FF2");
+    }
+
+    #[test]
+    fn rect_equal_to_a_point() {
+        let rect = wkt!(RECT (4. 4., 4. 4.));
+        check_geometries(rect, wkt!(POINT (4. 4.)), "0FFFFFFF2", "0FFFFFFF2");
+        let diamond = wkt!(POLYGON ((4. 0., 8. 4., 4. 8., 0. 4., 4. 0.)));
+        check_geometries(rect, diamond, "0FFFFF212", "0F2FF1FF2");
+    }
+
+    #[test]
+    fn triangle_on_a_polygon_edge() {
+        let polygon = wkt!(POLYGON ((0. 0., 4. 4., 0. 4., 0. 0.)));
+        for flat in [
+            wkt!(TRIANGLE (0. 0., 2. 2., 4. 4.)),
+            wkt!(TRIANGLE (0. 0., 4. 4., 2. 2.)),
+        ] {
+            check_geometries(flat, polygon.clone(), "F1FF0F212", "FF2101FF2");
+        }
+    }
+
+    #[test]
+    fn rect_in_a_collection() {
+        check_geometries(
+            wkt!(MULTIPOLYGON (((0. 0., 4. -4., 6. -2., 2. 2., 0. 0.)))),
+            Geometry::GeometryCollection(wkt!(GEOMETRYCOLLECTION (
+                RECT (4. -4., 4. 0.),
+                POLYGON ((4. 0., 2. -2., 4. -4., 6. -2., 4. 0.))
+            ))),
+            "212F11FF2",
+            "2FF11F212",
+        );
+        check_geometries(
+            Geometry::GeometryCollection(wkt!(GEOMETRYCOLLECTION(
+                RECT (-74. 18., -74. 30.),
+                POLYGON ((-74. 18., -68. 24., -74. 30., -80. 24., -74. 18.))
+            ))),
+            wkt!(RECT (-74. 18., 4. 56.)),
+            "212101212",
+            "212101212",
+        );
+    }
+
+    #[test]
+    fn line_from_an_isolated_point() {
+        let line = wkt!(LINESTRING (8. 4., 12. 4.));
+        check_geometries(
+            Geometry::GeometryCollection(
+                wkt!(GEOMETRYCOLLECTION (POINT (8. 4.), POLYGON ((0. 0., 4. 0., 4. 4., 0. 0.)))),
+            ),
+            line.clone(),
+            "F02FF1102",
+            "FF10F0212",
+        );
+        check_geometries(
+            Geometry::GeometryCollection(
+                wkt!(GEOMETRYCOLLECTION (RECT (8. 4., 8. 4.), POLYGON ((0. 0., 4. 0., 4. 4., 0. 0.)))),
+            ),
+            line,
+            "F02FF1102",
+            "FF10F0212",
+        );
+    }
+
+    #[test]
+    fn empty_member() {
+        use crate::{GeometryCollection, LineString};
+        let point: Geometry = wkt!(POINT (0. 0.)).into();
+        let a = GeometryCollection::from(vec![point, LineString::empty().into()]);
+        let empty = GeometryCollection::default();
+        check_geometries(
+            Geometry::GeometryCollection(a),
+            Geometry::GeometryCollection(empty),
+            "FF0FFFFF2",
+            "FFFFFF0F2",
+        );
+    }
+}
+
+/// Edges that cross at a point that is not representable.
+mod rounded_crossings {
+    use super::*;
+    use crate::wkt;
+
+    #[test]
+    fn crossing_near_a_vertex() {
+        check_geometries(
+            wkt!(POLYGON ((-84. 4., -82. 2.0000000000000004, -80. 8., -84. 4.))),
+            wkt!(RECT (-84. 0., -78. 7.999999999999999)),
+            "212101212",
+            "212101212",
+        );
+    }
+
+    #[test]
+    fn line_across_an_edge_of_two_polygons() {
+        check_geometries(
+            wkt!(MULTIPOLYGON (((-36. 4., -32. 6., -34. 8., -36. 4.)))),
+            Geometry::GeometryCollection(wkt!(GEOMETRYCOLLECTION (
+                LINE (-34. 8., -32. 4.),
+                TRIANGLE (-36. 4., -32. 6., -34. 8.)
+            ))),
+            "2FFF1F102",
+            "2F1F10FF2",
+        );
+    }
+
+    #[test]
+    fn crossing_near_another_polygon() {
+        check_geometries(
+            Geometry::GeometryCollection(wkt!(GEOMETRYCOLLECTION (
+                TRIANGLE (0.2 0., 0.4 0.2, 0.2 0.2),
+                TRIANGLE (0.2 0., 0.4 0.20000000000000004, 0.20000000000000004 0.2)
+            ))),
+            wkt!(POLYGON ((0.8 0.4, 0.2 0., 0.4 0.19999999999999998, 0.2 0.2, 0.8 0.4))),
+            "212101212",
+            "212101212",
+        );
+    }
+
+    /// The crossings of each geometry with itself round to one point.
+    #[test]
+    fn equal_rounded_self_crossings() {
+        check_geometries(
+            wkt!(LINESTRING (
+                322. -494., 334. 174., -118.00000000000001 -509.99999999999994, 906. -120.
+            )),
+            wkt!(LINESTRING (
+                322. -494., 333.99999999999994 174., -118. -509.99999999999994,
+                906.0000000000001 -120.
+            )),
+            "0F1F00102",
+            "0F1F00102",
+        );
+    }
 }
