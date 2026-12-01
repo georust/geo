@@ -1,14 +1,10 @@
 //! Convert structs that implement geo-traits to [geo-types] objects.
-//!
-//! Conversions are available both as extension traits (e.g. [`ToGeoGeometry`]) and as free
-//! functions (e.g. [`try_to_geometry`]). The two are equivalent: each trait method forwards to
-//! the free function of the same name.
-//!
-//! Prefer the free functions when converting from a type that is only known through generic
-//! bounds, for example `<A as MyAccessor>::Item: GeometryTrait`. Resolving the recursive trait
-//! impls for such projected types can overflow rustc's recursion limit (`E0275`), whereas the
-//! free functions don't go through trait selection. See
-//! <https://github.com/georust/geo/issues/1385>.
+
+// The blanket `ToGeo*` impls forward to the private free functions below rather than calling
+// each other's trait methods. Resolving the recursive trait impls for geometry types that are
+// only known through generic bounds (e.g. `<A as Accessor>::Item: GeometryTrait`) overflowed
+// the recursion limit (E0275) in release builds before rustc 1.94. The free functions don't go
+// through trait selection, so they avoid it. See <https://github.com/georust/geo/issues/1385>.
 
 use geo_types::{
     Coord, CoordNum, Geometry, GeometryCollection, Line, LineString, MultiLineString, MultiPoint,
@@ -38,7 +34,7 @@ impl<T: CoordNum, G: CoordTrait<T = T>> ToGeoCoord<T> for G {
 /// Convert any coordinate to a [`Coord`].
 ///
 /// Only the first two dimensions will be kept.
-pub fn to_coord<T: CoordNum>(coord: &impl CoordTrait<T = T>) -> Coord<T> {
+fn to_coord<T: CoordNum>(coord: &impl CoordTrait<T = T>) -> Coord<T> {
     Coord {
         x: coord.x(),
         y: coord.y(),
@@ -73,19 +69,8 @@ impl<T: CoordNum, G: PointTrait<T = T>> ToGeoPoint<T> for G {
 
 /// Convert any Point to a [`Point`].
 ///
-/// Only the first two dimensions will be kept.
-///
-/// # Panics
-///
-/// This will panic on an empty point.
-pub fn to_point<T: CoordNum>(point: &impl PointTrait<T = T>) -> Point<T> {
-    try_to_point(point).expect("geo-types does not support empty points.")
-}
-
-/// Convert any Point to a [`Point`].
-///
 /// Only the first two dimensions will be kept. Empty points will return `None`.
-pub fn try_to_point<T: CoordNum>(point: &impl PointTrait<T = T>) -> Option<Point<T>> {
+fn try_to_point<T: CoordNum>(point: &impl PointTrait<T = T>) -> Option<Point<T>> {
     point.coord().map(|coord| Point(to_coord(&coord)))
 }
 
@@ -106,7 +91,7 @@ impl<T: CoordNum, G: LineStringTrait<T = T>> ToGeoLineString<T> for G {
 /// Convert any LineString to a [`LineString`].
 ///
 /// Only the first two dimensions will be kept.
-pub fn to_line_string<T: CoordNum>(line_string: &impl LineStringTrait<T = T>) -> LineString<T> {
+fn to_line_string<T: CoordNum>(line_string: &impl LineStringTrait<T = T>) -> LineString<T> {
     LineString::new(line_string.coords().map(|coord| to_coord(&coord)).collect())
 }
 
@@ -127,7 +112,7 @@ impl<T: CoordNum, G: PolygonTrait<T = T>> ToGeoPolygon<T> for G {
 /// Convert any Polygon to a [`Polygon`].
 ///
 /// Only the first two dimensions will be kept.
-pub fn to_polygon<T: CoordNum>(polygon: &impl PolygonTrait<T = T>) -> Polygon<T> {
+fn to_polygon<T: CoordNum>(polygon: &impl PolygonTrait<T = T>) -> Polygon<T> {
     let exterior = if let Some(exterior) = polygon.exterior() {
         to_line_string(&exterior)
     } else {
@@ -168,21 +153,9 @@ impl<T: CoordNum, G: MultiPointTrait<T = T>> ToGeoMultiPoint<T> for G {
 
 /// Convert any MultiPoint to a [`MultiPoint`].
 ///
-/// Only the first two dimensions will be kept.
-///
-/// # Panics
-///
-/// This will panic if any of the points contained in the MultiPoint are empty.
-pub fn to_multi_point<T: CoordNum>(multi_point: &impl MultiPointTrait<T = T>) -> MultiPoint<T> {
-    try_to_multi_point(multi_point)
-        .expect("geo-types does not support MultiPoint containing empty points.")
-}
-
-/// Convert any MultiPoint to a [`MultiPoint`].
-///
 /// Only the first two dimensions will be kept. `None` will be returned if any of the points
 /// contained in the MultiPoint are empty.
-pub fn try_to_multi_point<T: CoordNum>(
+fn try_to_multi_point<T: CoordNum>(
     multi_point: &impl MultiPointTrait<T = T>,
 ) -> Option<MultiPoint<T>> {
     let mut geo_points = Vec::with_capacity(multi_point.num_points());
@@ -210,7 +183,7 @@ impl<T: CoordNum, G: MultiLineStringTrait<T = T>> ToGeoMultiLineString<T> for G 
 /// Convert any MultiLineString to a [`MultiLineString`].
 ///
 /// Only the first two dimensions will be kept.
-pub fn to_multi_line_string<T: CoordNum>(
+fn to_multi_line_string<T: CoordNum>(
     multi_line_string: &impl MultiLineStringTrait<T = T>,
 ) -> MultiLineString<T> {
     MultiLineString::new(
@@ -238,9 +211,7 @@ impl<T: CoordNum, G: MultiPolygonTrait<T = T>> ToGeoMultiPolygon<T> for G {
 /// Convert any MultiPolygon to a [`MultiPolygon`].
 ///
 /// Only the first two dimensions will be kept.
-pub fn to_multi_polygon<T: CoordNum>(
-    multi_polygon: &impl MultiPolygonTrait<T = T>,
-) -> MultiPolygon<T> {
+fn to_multi_polygon<T: CoordNum>(multi_polygon: &impl MultiPolygonTrait<T = T>) -> MultiPolygon<T> {
     MultiPolygon::new(
         multi_polygon
             .polygons()
@@ -266,7 +237,7 @@ impl<T: CoordNum, G: RectTrait<T = T>> ToGeoRect<T> for G {
 /// Convert any Rect to a [`Rect`].
 ///
 /// Only the first two dimensions will be kept.
-pub fn to_rect<T: CoordNum>(rect: &impl RectTrait<T = T>) -> Rect<T> {
+fn to_rect<T: CoordNum>(rect: &impl RectTrait<T = T>) -> Rect<T> {
     Rect::new(to_coord(&rect.min()), to_coord(&rect.max()))
 }
 
@@ -287,7 +258,7 @@ impl<T: CoordNum, G: LineTrait<T = T>> ToGeoLine<T> for G {
 /// Convert any Line to a [`Line`].
 ///
 /// Only the first two dimensions will be kept.
-pub fn to_line<T: CoordNum>(line: &impl LineTrait<T = T>) -> Line<T> {
+fn to_line<T: CoordNum>(line: &impl LineTrait<T = T>) -> Line<T> {
     Line::new(to_coord(&line.start()), to_coord(&line.end()))
 }
 
@@ -308,7 +279,7 @@ impl<T: CoordNum, G: TriangleTrait<T = T>> ToGeoTriangle<T> for G {
 /// Convert any Triangle to a [`Triangle`].
 ///
 /// Only the first two dimensions will be kept.
-pub fn to_triangle<T: CoordNum>(triangle: &impl TriangleTrait<T = T>) -> Triangle<T> {
+fn to_triangle<T: CoordNum>(triangle: &impl TriangleTrait<T = T>) -> Triangle<T> {
     Triangle::new(
         to_coord(&triangle.first()),
         to_coord(&triangle.second()),
@@ -345,21 +316,9 @@ impl<T: CoordNum, G: GeometryTrait<T = T>> ToGeoGeometry<T> for G {
 
 /// Convert any Geometry to a [`Geometry`].
 ///
-/// Only the first two dimensions will be kept.
-///
-/// # Panics
-///
-/// This will panic on an empty point or a MultiPoint containing empty points.
-pub fn to_geometry<T: CoordNum>(geometry: &impl GeometryTrait<T = T>) -> Geometry<T> {
-    try_to_geometry(geometry)
-        .expect("geo-types does not support empty point or a MultiPoint containing empty points.")
-}
-
-/// Convert any Geometry to a [`Geometry`].
-///
 /// Only the first two dimensions will be kept. This will return `None` for an empty point or a
 /// MultiPoint containing empty points.
-pub fn try_to_geometry<T: CoordNum>(geometry: &impl GeometryTrait<T = T>) -> Option<Geometry<T>> {
+fn try_to_geometry<T: CoordNum>(geometry: &impl GeometryTrait<T = T>) -> Option<Geometry<T>> {
     use GeometryType::*;
 
     match geometry.as_type() {
@@ -406,23 +365,9 @@ impl<T: CoordNum, G: GeometryCollectionTrait<T = T>> ToGeoGeometryCollection<T> 
 
 /// Convert any GeometryCollection to a [`GeometryCollection`].
 ///
-/// Only the first two dimensions will be kept.
-///
-/// # Panics
-///
-/// This will panic on an empty point or a MultiPoint containing empty points.
-pub fn to_geometry_collection<T: CoordNum>(
-    geometry_collection: &impl GeometryCollectionTrait<T = T>,
-) -> GeometryCollection<T> {
-    try_to_geometry_collection(geometry_collection)
-        .expect("geo-types does not support empty GeometryCollections.")
-}
-
-/// Convert any GeometryCollection to a [`GeometryCollection`].
-///
 /// Only the first two dimensions will be kept. This will return `None` for an empty point or a
 /// MultiPoint containing empty points.
-pub fn try_to_geometry_collection<T: CoordNum>(
+fn try_to_geometry_collection<T: CoordNum>(
     geometry_collection: &impl GeometryCollectionTrait<T = T>,
 ) -> Option<GeometryCollection<T>> {
     let mut geo_geometries = Vec::with_capacity(geometry_collection.num_geometries());
@@ -439,51 +384,37 @@ mod tests {
     use crate::Dimensions;
     use geo_types::wkt;
 
-    /// Asserts that the free function and the trait method agree, and round-trip the input.
+    /// Asserts that converting the input with the given `ToGeo*` method returns the input.
     macro_rules! assert_round_trip {
-        ($geom:expr, $free_fn:ident, $method:ident) => {{
+        ($geom:expr, $method:ident) => {{
             let geom = $geom;
-            assert_eq!($free_fn(&geom), geom);
             assert_eq!(geom.$method(), geom);
         }};
     }
 
     #[test]
     fn round_trip_each_type() {
-        assert_round_trip!(wkt!(POINT(1. 2.)), to_point, to_point);
-        assert_round_trip!(
-            wkt!(LINESTRING(0. 0.,1. 1.,2. 0.)),
-            to_line_string,
-            to_line_string
-        );
+        assert_round_trip!(wkt!(POINT(1. 2.)), to_point);
+        assert_round_trip!(wkt!(LINESTRING(0. 0.,1. 1.,2. 0.)), to_line_string);
         assert_round_trip!(
             wkt!(POLYGON((0. 0.,10. 0.,10. 10.,0. 0.),(1. 1.,2. 1.,2. 2.,1. 1.))),
-            to_polygon,
             to_polygon
         );
-        assert_round_trip!(
-            wkt!(MULTIPOINT(0. 0.,1. 1.)),
-            to_multi_point,
-            to_multi_point
-        );
+        assert_round_trip!(wkt!(MULTIPOINT(0. 0.,1. 1.)), to_multi_point);
         assert_round_trip!(
             wkt!(MULTILINESTRING((0. 0.,1. 1.),(2. 2.,3. 3.))),
-            to_multi_line_string,
             to_multi_line_string
         );
         assert_round_trip!(
             wkt!(MULTIPOLYGON(((0. 0.,1. 0.,1. 1.,0. 0.)),((5. 5.,6. 5.,6. 6.,5. 5.)))),
-            to_multi_polygon,
             to_multi_polygon
         );
         assert_round_trip!(
             Rect::new(Coord { x: 0., y: 1. }, Coord { x: 2., y: 3. }),
-            to_rect,
             to_rect
         );
         assert_round_trip!(
             Line::new(Coord { x: 0., y: 1. }, Coord { x: 2., y: 3. }),
-            to_line,
             to_line
         );
         assert_round_trip!(
@@ -492,7 +423,6 @@ mod tests {
                 Coord { x: 1., y: 0. },
                 Coord { x: 0., y: 1. }
             ),
-            to_triangle,
             to_triangle
         );
     }
@@ -510,15 +440,11 @@ mod tests {
             )),
             Geometry::Line(Line::new(Coord { x: 0., y: 0. }, Coord { x: 1., y: 1. })),
         ]);
-        assert_round_trip!(
-            outer.clone(),
-            to_geometry_collection,
-            to_geometry_collection
-        );
+        assert_round_trip!(outer.clone(), to_geometry_collection);
 
         let geometry = Geometry::GeometryCollection(outer);
-        assert_eq!(try_to_geometry(&geometry), Some(geometry.clone()));
-        assert_round_trip!(geometry, to_geometry, to_geometry);
+        assert_eq!(geometry.try_to_geometry(), Some(geometry.clone()));
+        assert_round_trip!(geometry, to_geometry);
     }
 
     struct Xyz(f64, f64, f64);
@@ -542,8 +468,7 @@ mod tests {
     #[test]
     fn coord_drops_extra_dimensions() {
         let xyz = Xyz(1., 2., 3.);
-        assert_eq!(to_coord(&xyz), Coord { x: 1., y: 2. });
         assert_eq!(xyz.to_coord(), Coord { x: 1., y: 2. });
-        assert_eq!(to_coord(&(4., 5.)), Coord { x: 4., y: 5. });
+        assert_eq!((4., 5.).to_coord(), Coord { x: 4., y: 5. });
     }
 }
