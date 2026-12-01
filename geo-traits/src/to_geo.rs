@@ -31,9 +31,6 @@ impl<T: CoordNum, G: CoordTrait<T = T>> ToGeoCoord<T> for G {
     }
 }
 
-/// Convert any coordinate to a [`Coord`].
-///
-/// Only the first two dimensions will be kept.
 fn to_coord<T: CoordNum>(coord: &impl CoordTrait<T = T>) -> Coord<T> {
     Coord {
         x: coord.x(),
@@ -67,9 +64,6 @@ impl<T: CoordNum, G: PointTrait<T = T>> ToGeoPoint<T> for G {
     }
 }
 
-/// Convert any Point to a [`Point`].
-///
-/// Only the first two dimensions will be kept. Empty points will return `None`.
 fn try_to_point<T: CoordNum>(point: &impl PointTrait<T = T>) -> Option<Point<T>> {
     point.coord().map(|coord| Point(to_coord(&coord)))
 }
@@ -88,9 +82,6 @@ impl<T: CoordNum, G: LineStringTrait<T = T>> ToGeoLineString<T> for G {
     }
 }
 
-/// Convert any LineString to a [`LineString`].
-///
-/// Only the first two dimensions will be kept.
 fn to_line_string<T: CoordNum>(line_string: &impl LineStringTrait<T = T>) -> LineString<T> {
     LineString::new(line_string.coords().map(|coord| to_coord(&coord)).collect())
 }
@@ -109,9 +100,6 @@ impl<T: CoordNum, G: PolygonTrait<T = T>> ToGeoPolygon<T> for G {
     }
 }
 
-/// Convert any Polygon to a [`Polygon`].
-///
-/// Only the first two dimensions will be kept.
 fn to_polygon<T: CoordNum>(polygon: &impl PolygonTrait<T = T>) -> Polygon<T> {
     let exterior = if let Some(exterior) = polygon.exterior() {
         to_line_string(&exterior)
@@ -151,10 +139,6 @@ impl<T: CoordNum, G: MultiPointTrait<T = T>> ToGeoMultiPoint<T> for G {
     }
 }
 
-/// Convert any MultiPoint to a [`MultiPoint`].
-///
-/// Only the first two dimensions will be kept. `None` will be returned if any of the points
-/// contained in the MultiPoint are empty.
 fn try_to_multi_point<T: CoordNum>(
     multi_point: &impl MultiPointTrait<T = T>,
 ) -> Option<MultiPoint<T>> {
@@ -180,9 +164,6 @@ impl<T: CoordNum, G: MultiLineStringTrait<T = T>> ToGeoMultiLineString<T> for G 
     }
 }
 
-/// Convert any MultiLineString to a [`MultiLineString`].
-///
-/// Only the first two dimensions will be kept.
 fn to_multi_line_string<T: CoordNum>(
     multi_line_string: &impl MultiLineStringTrait<T = T>,
 ) -> MultiLineString<T> {
@@ -208,9 +189,6 @@ impl<T: CoordNum, G: MultiPolygonTrait<T = T>> ToGeoMultiPolygon<T> for G {
     }
 }
 
-/// Convert any MultiPolygon to a [`MultiPolygon`].
-///
-/// Only the first two dimensions will be kept.
 fn to_multi_polygon<T: CoordNum>(multi_polygon: &impl MultiPolygonTrait<T = T>) -> MultiPolygon<T> {
     MultiPolygon::new(
         multi_polygon
@@ -234,9 +212,6 @@ impl<T: CoordNum, G: RectTrait<T = T>> ToGeoRect<T> for G {
     }
 }
 
-/// Convert any Rect to a [`Rect`].
-///
-/// Only the first two dimensions will be kept.
 fn to_rect<T: CoordNum>(rect: &impl RectTrait<T = T>) -> Rect<T> {
     Rect::new(to_coord(&rect.min()), to_coord(&rect.max()))
 }
@@ -255,9 +230,6 @@ impl<T: CoordNum, G: LineTrait<T = T>> ToGeoLine<T> for G {
     }
 }
 
-/// Convert any Line to a [`Line`].
-///
-/// Only the first two dimensions will be kept.
 fn to_line<T: CoordNum>(line: &impl LineTrait<T = T>) -> Line<T> {
     Line::new(to_coord(&line.start()), to_coord(&line.end()))
 }
@@ -276,9 +248,6 @@ impl<T: CoordNum, G: TriangleTrait<T = T>> ToGeoTriangle<T> for G {
     }
 }
 
-/// Convert any Triangle to a [`Triangle`].
-///
-/// Only the first two dimensions will be kept.
 fn to_triangle<T: CoordNum>(triangle: &impl TriangleTrait<T = T>) -> Triangle<T> {
     Triangle::new(
         to_coord(&triangle.first()),
@@ -314,10 +283,6 @@ impl<T: CoordNum, G: GeometryTrait<T = T>> ToGeoGeometry<T> for G {
     }
 }
 
-/// Convert any Geometry to a [`Geometry`].
-///
-/// Only the first two dimensions will be kept. This will return `None` for an empty point or a
-/// MultiPoint containing empty points.
 fn try_to_geometry<T: CoordNum>(geometry: &impl GeometryTrait<T = T>) -> Option<Geometry<T>> {
     use GeometryType::*;
 
@@ -363,10 +328,6 @@ impl<T: CoordNum, G: GeometryCollectionTrait<T = T>> ToGeoGeometryCollection<T> 
     }
 }
 
-/// Convert any GeometryCollection to a [`GeometryCollection`].
-///
-/// Only the first two dimensions will be kept. This will return `None` for an empty point or a
-/// MultiPoint containing empty points.
 fn try_to_geometry_collection<T: CoordNum>(
     geometry_collection: &impl GeometryCollectionTrait<T = T>,
 ) -> Option<GeometryCollection<T>> {
