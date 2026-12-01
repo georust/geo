@@ -1,11 +1,5 @@
 //! Convert structs that implement geo-traits to [geo-types] objects.
 
-// The blanket `ToGeo*` impls forward to the private free functions below rather than calling
-// each other's trait methods. Resolving the recursive trait impls for geometry types that are
-// only known through generic bounds (e.g. `<A as Accessor>::Item: GeometryTrait`) overflowed
-// the recursion limit (E0275) in release builds before rustc 1.94. The free functions don't go
-// through trait selection, so they avoid it. See <https://github.com/georust/geo/issues/1385>.
-
 use geo_types::{
     Coord, CoordNum, Geometry, GeometryCollection, Line, LineString, MultiLineString, MultiPoint,
     MultiPolygon, Point, Polygon, Rect, Triangle,
@@ -345,7 +339,6 @@ mod tests {
     use crate::Dimensions;
     use geo_types::wkt;
 
-    /// Asserts that converting the input with the given `ToGeo*` method returns the input.
     macro_rules! assert_round_trip {
         ($geom:expr, $method:ident) => {{
             let geom = $geom;
