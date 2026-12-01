@@ -8,6 +8,11 @@
 - FIX: Raise the declared `rust-version` (MSRV) from 1.65 to 1.75, the actual minimum.
   `LineStringTrait::coords()` and similar methods return `impl Trait` from a trait method,
   which requires Rust 1.75.
+- Add free-function converters to `to_geo` (e.g. `to_geo::try_to_geometry(&geom)`), one for each
+  method on the `ToGeo*` traits. The trait methods now forward to these functions. This fixes an
+  `E0275` "overflow evaluating the requirement" error in release builds when converting
+  geometries known only through generic bounds, seen with rustc older than 1.94.
+  - <https://github.com/georust/geo/issues/1385>
 
 ## 0.3.0 - 2025-05-08
 
