@@ -1,10 +1,5 @@
-use crate::{
-    ContainsProperly, GeoNum, GeometryCow, HasDimensions, coordinate_position::CoordPos,
-    dimensions::Dimensions,
-};
+use crate::{HasDimensions, coordinate_position::CoordPos, dimensions::Dimensions};
 
-use crate::geometry_cow::GeometryCow::Point;
-use crate::relate::geomgraph::intersection_matrix::dimension_matcher::DimensionMatcher;
 use std::str::FromStr;
 
 /// The row and column order of the matrix, which is also the order of the
@@ -590,7 +585,7 @@ impl IntersectionMatrix {
     ///
     /// # Performance
     ///
-    /// [`ContainsProperly`] is faster when checking between `Polygon` and `MultiPolygon` when inputs are smaller than about 650 vertices, otherwise use `IntersectionMatrix::is_contains_properly`
+    /// [`ContainsProperly`](crate::ContainsProperly) is faster when checking between `Polygon` and `MultiPolygon` when inputs are smaller than about 650 vertices, otherwise use `IntersectionMatrix::is_contains_properly`
     #[allow(clippy::nonminimal_bool)]
     pub fn is_contains_properly(&self) -> bool {
         //  [T**FF*FF*]
