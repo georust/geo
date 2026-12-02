@@ -1,5 +1,5 @@
 use super::{Dimensions, Direction, EdgeIntersection, IntersectionMatrix, Label};
-use super::{LineIntersection, LineIntersector, RobustLineIntersector};
+use super::{LineIntersection, RobustLineIntersector};
 use crate::{Coord, GeoFloat, Line};
 
 use std::collections::BTreeSet;

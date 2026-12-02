@@ -1,4 +1,4 @@
-use super::{CoordPos, Dimensions, EdgeEnd, EdgeEndBundleStar, IntersectionMatrix, Label};
+use super::{CoordPos, Dimensions, IntersectionMatrix, Label};
 use crate::{Coord, GeoFloat};
 
 #[derive(Debug, Clone, PartialEq)]

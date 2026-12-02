@@ -1,4 +1,3 @@
-use super::{CoordNode, CoordPos, EdgeEnd};
 use crate::{Coord, GeoFloat};
 
 use std::collections::BTreeMap;

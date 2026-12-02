@@ -1,9 +1,6 @@
 use super::{
     CoordNode, CoordPos, Direction, Edge, Label, LineIntersector, PlanarGraph, TopologyPosition,
-    index::{
-        EdgeSetIntersector, RStarEdgeSetIntersector, Segment, SegmentIntersector,
-        SimpleEdgeSetIntersector,
-    },
+    index::{EdgeSetIntersector, RStarEdgeSetIntersector, Segment, SegmentIntersector},
 };
 
 use crate::HasDimensions;
@@ -71,6 +68,7 @@ where
         RTree::bulk_load(segments)
     }
 
+    #[cfg(test)]
     pub(crate) fn assert_eq_graph(&self, other: &Self) {
         assert_eq!(self.arg_index, other.arg_index);
         assert_eq!(

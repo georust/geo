@@ -1,5 +1,5 @@
 use super::{
-    CoordNode, CoordPos, Edge, Label,
+    CoordNode, CoordPos, Edge,
     node_map::{NodeFactory, NodeMap},
 };
 use crate::{Coord, GeoFloat};
@@ -53,6 +53,7 @@ impl<F: GeoFloat> PlanarGraph<F> {
         }
     }
 
+    #[cfg(test)]
     pub fn assert_eq_graph(&self, other: &Self) {
         assert_eq!(self.nodes, other.nodes);
         assert_eq!(self.edges, other.edges);
