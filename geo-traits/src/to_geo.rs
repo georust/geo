@@ -11,6 +11,13 @@ use crate::{
     TriangleTrait,
 };
 
+// Each `ToGeo*` blanket impl below forwards to a private free function, and those
+// functions call each other rather than the `ToGeo*` trait methods. This looks
+// redundant, but calling trait methods between these blanket impls hits an E0275
+// "overflow evaluating the requirement" error on rustc < 1.94
+// (https://github.com/georust/geo/issues/1385). Keep the indirection until our MSRV
+// is at least 1.94.
+
 /// Convert any coordinate to a [`Coord`].
 ///
 /// Only the first two dimensions will be kept.
