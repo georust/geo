@@ -1,10 +1,5 @@
-use crate::{
-    ContainsProperly, GeoNum, GeometryCow, HasDimensions, coordinate_position::CoordPos,
-    dimensions::Dimensions,
-};
+use crate::{HasDimensions, coordinate_position::CoordPos, dimensions::Dimensions};
 
-use crate::geometry_cow::GeometryCow::Point;
-use crate::relate::geomgraph::intersection_matrix::dimension_matcher::DimensionMatcher;
 use std::str::FromStr;
 
 /// The row and column order of the matrix, which is also the order of the

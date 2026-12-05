@@ -1,8 +1,3 @@
-#![allow(dead_code)]
-#![allow(unused_imports)]
-
-use std::fmt;
-
 pub(crate) use edge::Edge;
 pub(crate) use edge_end::{EdgeEnd, EdgeEndKey};
 pub(crate) use edge_end_bundle::{EdgeEndBundle, LabeledEdgeEndBundle};

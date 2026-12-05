@@ -1,8 +1,7 @@
 use super::Label;
 use crate::algorithm::polygon_node_topology::compare_angle;
-use crate::{Coord, GeoFloat, coord};
+use crate::{Coord, GeoFloat};
 
-use std::cell::RefCell;
 use std::fmt;
 
 /// Models the end of an edge incident on a node.
@@ -128,6 +127,7 @@ where
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::coord;
 
     #[test]
     fn test_ord() {
