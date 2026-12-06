@@ -1,5 +1,10 @@
 # Changes
 
+## Unreleased
+
+- FIX: `Voronoi::voronoi_edges` no longer panics in debug builds, or drops edges in release builds, when a circumcenter lies far outside the bounding box. Infinite edges are now extended far enough to reach the box from wherever their circumcenter is.
+  - <https://github.com/georust/geo/issues/1558>
+
 ## 0.34.0 - 2026-11.24
 
 - Implement `CoordsIter` for `&[G]` and `&G` where `G: CoordsIter`, so a slice of geometries can be used directly with algorithms built on `CoordsIter`, such as `[polygon1, polygon2].as_slice().convex_hull()`.

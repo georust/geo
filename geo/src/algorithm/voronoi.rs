@@ -392,11 +392,25 @@ where
                     let start = from.circumcenter();
                     let dir = edge.direction_vector();
 
-                    // Create a line extending beyond bounds in direction of outer edge
-                    let extended_end = Point::new(
-                        start.x + dir.x * (width + height),
-                        start.y + dir.y * (width + height),
-                    );
+                    // Create a line extending beyond bounds in direction of outer edge.
+                    // The circumcenter can lie far outside the bounding box (very obtuse
+                    // triangles), so extend by at least the distance from it to the
+                    // farthest corner of the box as well as by the size of the input.
+                    let start_point = Point::new(start.x, start.y);
+                    let reach = bounds
+                        .to_polygon()
+                        .exterior()
+                        .points()
+                        .map(|corner| Euclidean.distance(&start_point, &corner))
+                        .fold(T::zero(), Float::max);
+                    let dir_len = Float::sqrt(dir.x * dir.x + dir.y * dir.y);
+                    let extension = if dir_len > T::zero() {
+                        width + height + reach / dir_len
+                    } else {
+                        width + height
+                    };
+                    let extended_end =
+                        Point::new(start.x + dir.x * extension, start.y + dir.y * extension);
                     let infinite_voronoi_edge =
                         Line::new(Point::new(start.x, start.y), extended_end);
 
@@ -424,8 +438,10 @@ where
                         .collect::<Vec<_>>();
                     // Because we extend our infinite edge well beyond the bounding box
                     // we should always expect to see at least one infinite edge intersection
+                    // when the edge starts inside the box. A circumcenter outside the box can
+                    // have a ray that points away from it, which correctly yields no edge.
                     debug_assert!(
-                        !intersections.is_empty(),
+                        !intersections.is_empty() || !bounds.contains(&start_point),
                         "No infinite edges intersect the bounding box. Degenerate or invalid geometry?"
                     );
 
@@ -720,7 +736,7 @@ mod tests {
     use crate::algorithm::Validation;
     use crate::wkt;
     use approx::assert_relative_eq;
-    use geo_types::{MultiLineString, MultiPolygon};
+    use geo_types::{MultiLineString, MultiPoint, MultiPolygon};
 
     #[test]
     fn voronoi_test_simple_triangle() {
@@ -1017,5 +1033,33 @@ mod tests {
             result.relate(&expected).is_equal_topo(),
             "Expected {expected:?}, got {result:?}"
         );
+    }
+
+    #[test]
+    fn voronoi_edges_circumcentre_outside_bounds() {
+        // A very obtuse triangle: its circumcentre is at about (1, -4.95), far outside the
+        // padded bounding box (x in [-1, 3], y in [-1, 1.1]).
+        let triangle = wkt!(POLYGON((0.0 0.0, 1.0 0.1, 2.0 0.0, 0.0 0.0)));
+        let sites = MultiPoint::from(vec![
+            Point::new(0.0, 0.0),
+            Point::new(1.0, 0.1),
+            Point::new(2.0, 0.0),
+        ]);
+
+        for edges in [
+            triangle.voronoi_edges().unwrap(),
+            sites.voronoi_edges().unwrap(),
+        ] {
+            // The two rays pointing up cross the box; the one pointing down never reaches it.
+            assert_eq!(edges.len(), 2);
+            let bounds = Rect::new((-1.0, -1.0), (3.0, 1.1));
+            for edge in edges {
+                assert_relative_eq!(edge.start.x, 1.0, epsilon = 1e-9);
+                assert_relative_eq!(edge.start.y, -4.95, epsilon = 1e-9);
+                // Each edge ends where its ray first meets the box.
+                assert_relative_eq!(edge.end.y, -1.0, epsilon = 1e-9);
+                assert!(edge.end.x > bounds.min().x && edge.end.x < bounds.max().x);
+            }
+        }
     }
 }
