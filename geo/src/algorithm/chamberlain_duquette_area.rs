@@ -58,11 +58,12 @@ where
     T: CoordFloat,
 {
     fn chamberlain_duquette_signed_area(&self) -> T {
+        let area = ring_area(self.exterior());
+
+        // Only the exterior's winding order gives the area its sign: a hole always reduces it.
         self.interiors()
             .iter()
-            .fold(ring_area(self.exterior()), |total, next| {
-                total - ring_area(next)
-            })
+            .fold(area, |total, hole| total - ring_area(hole).copysign(area))
     }
 
     fn chamberlain_duquette_unsigned_area(&self) -> T {
@@ -186,7 +187,7 @@ where
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::polygon;
+    use crate::{polygon, wkt};
 
     #[test]
     fn test_negative() {
@@ -252,5 +253,23 @@ mod test {
             ],
         ];
         assert_relative_eq!(1208198651182.4727, poly.chamberlain_duquette_signed_area());
+    }
+
+    #[test]
+    fn test_hole_winding_order() {
+        let exterior = wkt!(LINESTRING(0. 0.,2. 0.,2. 2.,0. 2.,0. 0.));
+        let hole = wkt!(LINESTRING(0.5 0.5,1.5 0.5,1.5 1.5,0.5 1.5,0.5 0.5));
+        let reversed = |ring: &LineString| LineString::new(ring.0.iter().rev().copied().collect());
+
+        let expected = ring_area(&exterior) - ring_area(&hole);
+        for hole in [hole.clone(), reversed(&hole)] {
+            let ccw = Polygon::new(exterior.clone(), vec![hole.clone()]);
+            assert_relative_eq!(expected, ccw.chamberlain_duquette_signed_area());
+            assert_relative_eq!(expected, ccw.chamberlain_duquette_unsigned_area());
+
+            let cw = Polygon::new(reversed(&exterior), vec![hole]);
+            assert_relative_eq!(-expected, cw.chamberlain_duquette_signed_area());
+            assert_relative_eq!(expected, cw.chamberlain_duquette_unsigned_area());
+        }
     }
 }
