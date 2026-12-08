@@ -273,6 +273,24 @@ mod test {
     }
 
     #[test]
+    fn triangle_winding_near_collinear() {
+        // A naive f64 cross product rounds this to a small negative number.
+        let tri = Triangle::unchecked_winding(
+            coord! { x: 0.5000000000000047, y: 0.5000000000000053 },
+            coord! { x: 12.0, y: 12.0 },
+            coord! { x: 24.0, y: 24.0 },
+        );
+        assert_eq!(
+            triangle_winding_order(&tri),
+            Some(WindingOrder::CounterClockwise)
+        );
+        assert_eq!(
+            triangle_winding_order(&tri),
+            tri.to_polygon().exterior().winding_order()
+        );
+    }
+
+    #[test]
     fn robust_winding_float() {
         // 3 points forming a triangle
         let a = Point::new(0., 0.);
