@@ -4,7 +4,7 @@
 
 - FIX: `ChamberlainDuquetteArea` now subtracts the area of a polygon's holes whatever their winding order. Previously, a hole wound opposite to the exterior was added.
   - <https://github.com/georust/geo/issues/1657>
-- FIX: `triangle_winding_order` returns `None` for a degenerate triangle whose cross product is `-0.0`, such as one with two identical vertices. It used to return `Some(Clockwise)` because it compared with `total_cmp`.
+- FIX: `triangle_winding_order` uses the robust orientation predicate, so it agrees with `Winding::winding_order`. It used to return `Some(Clockwise)` for some degenerate triangles, such as one with two identical vertices, and could get the winding of a nearly collinear triangle wrong.
   - <https://github.com/georust/geo/issues/1608>
 
 ## 0.34.0 - 2026-11.24

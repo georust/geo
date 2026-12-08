@@ -217,19 +217,10 @@ where
 /// special cased algorithm for finding the winding of a triangle
 pub fn triangle_winding_order<T: GeoFloat>(tri: &Triangle<T>) -> Option<WindingOrder> {
     let [a, b, c] = tri.to_array();
-    let ab = b - a;
-    let ac = c - a;
-
-    let cross_prod = ab.x * ac.y - ab.y * ac.x;
-
-    // Compare with `<` and `>` rather than `total_cmp`, which orders -0.0 below 0.0 and
-    // would call a degenerate triangle clockwise.
-    if cross_prod > T::zero() {
-        Some(WindingOrder::CounterClockwise)
-    } else if cross_prod < T::zero() {
-        Some(WindingOrder::Clockwise)
-    } else {
-        None
+    match T::Ker::orient2d(a, b, c) {
+        Orientation::CounterClockwise => Some(WindingOrder::CounterClockwise),
+        Orientation::Clockwise => Some(WindingOrder::Clockwise),
+        Orientation::Collinear => None,
     }
 }
 
