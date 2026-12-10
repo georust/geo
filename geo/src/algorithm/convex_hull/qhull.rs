@@ -142,7 +142,7 @@ where
         y: p_b.coord().x - p_a.coord().x,
     };
 
-    let furthest_idx = set
+    let mut furthest_idx = set
         .iter()
         .map(|pt| {
             let c = pt.coord();
@@ -157,21 +157,45 @@ where
         .unwrap()
         .0;
 
+    // The recursion below requires `furthest` to be a true maximum of the
+    // distance to the line p_a-p_b: only then does every point of the set
+    // lie strictly outside the wedge bounded by p_a->furthest and
+    // furthest->p_b, so the two partition halves cover the set without
+    // overlap. The dot product above loses low bits for large-magnitude
+    // coordinates and can therefore return an index whose point merely
+    // ties or loses under exact arithmetic. Refine the choice with the
+    // exact orientation kernel until no point lies inside that wedge.
+    // Any point inside the wedge is *strictly* farther from the line
+    // p_a-p_b (in exact arithmetic), so each refinement strictly
+    // increases the distance and this terminates after finitely many
+    // steps.
+    for _ in 0..set.len() {
+        let furthest = set[furthest_idx];
+        let refined = set.iter().position(|pt| {
+            is_ccw(furthest.coord(), p_b.coord(), pt.coord())
+                && is_ccw(p_a.coord(), furthest.coord(), pt.coord())
+        });
+        match refined {
+            Some(i) => furthest_idx = i,
+            None => break,
+        }
+    }
+
     // move element at furthest_idx from set into hull
     let furthest_point = swap_with_first_and_remove(&mut set, furthest_idx);
     // points over PB
-    {
-        let (points, _) = partition_slice(set, |p| {
-            is_ccw(furthest_point.coord(), p_b.coord(), p.coord())
-        });
-        hull_set(*furthest_point, p_b, points, hull);
-    }
+    let (points_over_pb, rest) = partition_slice(set, |p| {
+        is_ccw(furthest_point.coord(), p_b.coord(), p.coord())
+    });
+    hull_set(*furthest_point, p_b, points_over_pb, hull);
     hull.push(*furthest_point);
-    // points over AP
-    let (points, _) = partition_slice(set, |p| {
+    // points over AP: partition the *remaining* (non-overlapping) half,
+    // so every point is handed to at most one recursion and no coord can
+    // be emitted into the hull twice
+    let (points_over_ap, _) = partition_slice(rest, |p| {
         is_ccw(p_a.coord(), furthest_point.coord(), p.coord())
     });
-    hull_set(p_a, *furthest_point, points, hull);
+    hull_set(p_a, *furthest_point, points_over_ap, hull);
 }
 
 fn least_and_greatest_index<T, P>(pts: &[P]) -> (usize, usize)

@@ -333,3 +333,101 @@ fn convex_hull_of_polygon_slice() {
     let refs = [&polygons[0], &polygons[1]];
     assert_eq!(refs.as_slice().convex_hull(), expected);
 }
+
+/// Regression tests for large-magnitude coordinates, where naive
+/// floating-point arithmetic inside QuickHull picks a wrong "farthest"
+/// point and the two recursive partitions overlap, producing rings that
+/// are not convex or that visit a coord twice (issue #1566).
+mod hegel_props {
+    use super::*;
+    use crate::GeoNum;
+    use crate::algorithm::kernels::{Kernel, Orientation};
+
+    /// The hull must be a closed, counter-clockwise ring without repeated
+    /// vertices that keeps every input point on or to the left of every
+    /// edge, checked with the exact orientation kernel.
+    fn assert_valid_ccw_hull<T: GeoNum>(points: &[Coord<T>], hull: &LineString<T>) {
+        let ring = &hull.0;
+        assert!(ring.len() >= 3, "hull ring too short: {:?}", ring);
+        assert_eq!(ring[0], ring[ring.len() - 1], "hull ring must be closed");
+        let open = &ring[0..ring.len() - 1];
+        for (i, c) in open.iter().enumerate() {
+            assert!(
+                open[i + 1..].iter().all(|other| other != c),
+                "hull visits {:?} more than once",
+                c
+            );
+        }
+        for edge in ring.windows(2) {
+            for p in points {
+                assert_ne!(
+                    T::Ker::orient2d(edge[0], edge[1], *p),
+                    Orientation::Clockwise,
+                    "input point {:?} lies strictly right of hull edge {:?} -> {:?}",
+                    p,
+                    edge[0],
+                    edge[1]
+                );
+            }
+        }
+        let n = open.len();
+        for i in 0..n {
+            let (a, b, c) = (open[i], open[(i + 1) % n], open[(i + 2) % n]);
+            assert_ne!(
+                T::Ker::orient2d(a, b, c),
+                Orientation::Clockwise,
+                "hull turns clockwise at {:?} (between {:?} and {:?})",
+                b,
+                a,
+                c
+            );
+        }
+    }
+
+    #[test]
+    fn pin_convex_hull_large_magnitude_coords() {
+        // Reduced from issue #1566. The point (0,1) lies strictly inside
+        // the triangle spanned by the other three points (exact orient2d
+        // from (0,1): -1 and -63), so the hull is that triangle.
+        let h = 9_150_170_671_525_436.0_f64;
+        let mp = MultiPoint::new(vec![
+            Point::new(0.0, 0.0),
+            Point::new(-1.0, h),
+            Point::new(63.0, 0.0),
+            Point::new(0.0, 1.0),
+        ]);
+        let hull = mp.convex_hull();
+        let expected = line_string![
+            (x: 0.0, y: 0.0),
+            (x: 63.0, y: 0.0),
+            (x: -1.0, y: h),
+            (x: 0.0, y: 0.0),
+        ];
+        assert_eq!(hull.exterior(), &expected);
+    }
+
+    #[test]
+    fn pbt_convex_hull_contains_all_input_points() {
+        // Deterministic pseudo-random sweep across coordinate magnitudes
+        // (uses the crate's existing rand/rand_pcg dependencies).
+        use rand::RngExt;
+        use rand::SeedableRng;
+        let mut rng = rand_pcg::Pcg32::seed_from_u64(0x6865_6765_6C);
+        for scale in [1.0e0, 1.0e3, 1.0e6, 1.0e9, 1.0e12, 1.0e15, 1.0e16] {
+            for _case in 0..100 {
+                let n = 4 + rng.random_range(0..30);
+                let points: Vec<Coord<f64>> = (0..n)
+                    .map(|_| {
+                        coord! {
+                            x: rng.random_range(-scale..scale),
+                            y: rng.random_range(-scale..scale),
+                        }
+                    })
+                    .collect();
+                let mp = MultiPoint::new(points.iter().map(|c| Point::from(*c)).collect());
+                let hull = mp.convex_hull();
+                assert_valid_ccw_hull(&points, hull.exterior());
+            }
+        }
+    }
+}
