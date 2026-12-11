@@ -5,6 +5,13 @@
 - FIX: &geo_types::Triangle returned the incorrect vertices for TriangleTrait
   - <https://github.com/georust/geo/pull/1509>
 - Add `std` as a default feature, allowing `no_std` usage when disabled
+- FIX: Raise the declared `rust-version` (MSRV) from 1.65 to 1.75, the actual minimum.
+  `LineStringTrait::coords()` and similar methods return `impl Trait` from a trait method,
+  which requires Rust 1.75.
+- FIX: The `to_geo` conversion traits (e.g. `ToGeoGeometry`) no longer fail with `E0275`
+  "overflow evaluating the requirement" in release builds when converting geometries that are
+  only known through generic bounds. This affected rustc older than 1.94.
+  - <https://github.com/georust/geo/issues/1385>
 
 ## 0.3.0 - 2025-05-08
 
