@@ -1,5 +1,10 @@
 # Changes
 
+## Unreleased
+
+- FIX: `ChamberlainDuquetteArea` now subtracts the area of a polygon's holes whatever their winding order. Previously, a hole wound opposite to the exterior was added.
+  - <https://github.com/georust/geo/issues/1657>
+
 ## 0.34.0 - 2026-11.24
 
 - Implement `CoordsIter` for `&[G]` and `&G` where `G: CoordsIter`, so a slice of geometries can be used directly with algorithms built on `CoordsIter`, such as `[polygon1, polygon2].as_slice().convex_hull()`.
