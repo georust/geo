@@ -222,17 +222,55 @@ pub fn triangle_winding_order<T: GeoFloat>(tri: &Triangle<T>) -> Option<WindingO
 
     let cross_prod = ab.x * ac.y - ab.y * ac.x;
 
-    match cross_prod.total_cmp(&T::zero()) {
-        std::cmp::Ordering::Less => Some(WindingOrder::Clockwise),
-        std::cmp::Ordering::Equal => None,
-        std::cmp::Ordering::Greater => Some(WindingOrder::CounterClockwise),
+    // Compare with `<` and `>` rather than `total_cmp`, which orders -0.0 below 0.0 and
+    // would call a degenerate triangle clockwise.
+    if cross_prod > T::zero() {
+        Some(WindingOrder::CounterClockwise)
+    } else if cross_prod < T::zero() {
+        Some(WindingOrder::Clockwise)
+    } else {
+        None
     }
 }
 
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::Point;
+    use crate::{Point, coord};
+
+    #[test]
+    fn triangle_winding_degenerate() {
+        // Two distinct vertices: the cross product is -0.0 for the first triangle.
+        for y in [-1.0f64, 1.0] {
+            let tri = Triangle::new(
+                coord! { x: 0.0, y: 0.0 },
+                coord! { x: 0.0, y: 0.0 },
+                coord! { x: 0.0, y: y },
+            );
+            assert_eq!(triangle_winding_order(&tri), None);
+            assert_eq!(tri.to_polygon().exterior().winding_order(), None);
+        }
+
+        // Three collinear vertices.
+        let tri = Triangle::new(
+            coord! { x: 0.0, y: 0.0 },
+            coord! { x: 1.0, y: -1.0 },
+            coord! { x: 2.0, y: -2.0 },
+        );
+        assert_eq!(triangle_winding_order(&tri), None);
+
+        let ccw = Triangle::new(
+            coord! { x: 0.0, y: 0.0 },
+            coord! { x: 1.0, y: 0.0 },
+            coord! { x: 0.0, y: 1.0 },
+        );
+        assert_eq!(
+            triangle_winding_order(&ccw),
+            Some(WindingOrder::CounterClockwise)
+        );
+        let cw = Triangle::unchecked_winding(ccw.v1(), ccw.v3(), ccw.v2());
+        assert_eq!(triangle_winding_order(&cw), Some(WindingOrder::Clockwise));
+    }
 
     #[test]
     fn robust_winding_float() {
