@@ -4,6 +4,8 @@
 
 - FIX: `ChamberlainDuquetteArea` now subtracts the area of a polygon's holes whatever their winding order. Previously, a hole wound opposite to the exterior was added.
   - <https://github.com/georust/geo/issues/1657>
+- FIX: `Voronoi::voronoi_cells` now returns cells that tile the clip region. Cells of sites on the convex hull were closed by a straight line between two far points on their rays, which cut into the cell when the rays pointed almost opposite ways, leaving parts of the region in no cell. They are now closed along a box that contains the clip region, so a `VoronoiClip::Polygon` boundary far larger than the input is also filled.
+  - <https://github.com/georust/geo/issues/1564>
 
 ## 0.34.0 - 2026-11.24
 

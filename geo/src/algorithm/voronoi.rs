@@ -79,9 +79,10 @@
 //   1. Clip edges first, build cells from clipped edges: `voronoi_edges` already clips rays
 //      to the bounding box using line-rectangle intersection. Could construct cells from
 //      those clipped edges rather than building oversized cells then clipping.
-//   2. Direct cell clipping during construction: clip rays to the boundary and insert bbox
-//      corners as needed during cell construction, rather than extending rays and using
-//      BooleanOps afterwards.
+//   2. Direct cell clipping during construction: rays are already cut at a box around the
+//      clip region and its corners inserted (see `build_raw_voronoi_cells`), but the cells
+//      are still clipped with BooleanOps afterwards. Cutting at the clip region itself would
+//      avoid that step for rectangular clips.
 //   3. Sutherland-Hodgman polygon clipping: a simpler algorithm for clipping convex polygons
 //      against convex clip regions, potentially faster than general BooleanOps for the
 //      common case of rectangular clips.
@@ -89,7 +90,6 @@
 use crate::algorithm::triangulate_delaunay::{
     DelaunayTriangulationConfig, SpadeTriangulationFloat,
 };
-use crate::algorithm::vector_ops::Vector2DOps;
 use crate::line_intersection::{LineIntersection, line_intersection};
 use crate::utils::lex_cmp;
 use geo_types::{Coord, Line, LineString, Point, Polygon, Rect};
@@ -535,11 +535,12 @@ where
     }
 }
 
-/// Build raw Voronoi cells with extended rays, without clipping.
+/// Build raw Voronoi cells, without clipping.
 ///
 /// Returns `(raw_cells, base_bounds)` where `base_bounds` is the tight bounding box
-/// of the input points. Each raw cell has infinite rays extended far beyond any
-/// reasonable clipping boundary, so callers must clip with `intersection()`.
+/// of the input points. Unbounded cells are closed along a box that contains the
+/// clipping region, so each raw cell covers its part of that region exactly and
+/// callers must clip with `intersection()`.
 fn build_raw_voronoi_cells<'a, T, G>(
     geom: &'a G,
     params: &VoronoiParams<'a, T>,
@@ -563,10 +564,18 @@ where
 
     let base_bounds = compute_bounds_from_vertices(triangulation.vertices().map(|v| *v.data()));
 
-    // Use padded bounds for extension distance calculation
-    let padded = padded_bounds(base_bounds, <T as num_traits::NumCast>::from(0.5).unwrap());
-    let extension =
-        (padded.width() + padded.height()) * <T as num_traits::NumCast>::from(2.0).unwrap();
+    // Cells of sites on the convex hull are unbounded. Each one is closed along the boundary
+    // of a box that contains the clip region and that cell's circumcenters, so the raw cell
+    // is the exact Voronoi cell inside the box and clipping it cannot leave a gap. The box is
+    // sized per cell so that one far circumcenter (a nearly flat hull triangle) does not
+    // inflate every cell and cost precision in the clipping step.
+    let half = <T as num_traits::NumCast>::from(0.5).unwrap();
+    let mut clip_region = padded_bounds(base_bounds, half);
+    if let VoronoiClip::Polygon(boundary) = &params.clip
+        && let Some(rect) = boundary.bounding_rect()
+    {
+        clip_region = rect_union(clip_region, rect);
+    }
 
     let mut raw_cells: Vec<Polygon<T>> = Vec::new();
 
@@ -636,17 +645,41 @@ where
                 continue;
             }
         } else {
-            // Boundary cell: extend rays far beyond bbox
+            let closing = padded_bounds(
+                circumcenters.iter().fold(clip_region, |rect, cc| {
+                    rect_union(rect, Rect::new(*cc, *cc))
+                }),
+                half,
+            );
+            // Boundary cell: cut each ray where it leaves the closing box...
             for (origin, direction) in &rays {
-                // Normalise direction to unit vector so all rays extend the same distance.
-                // Skip degenerate zero-length or non-finite directions.
-                let Some(unit_dir) = direction.try_normalize() else {
-                    continue;
-                };
-
-                // Add a point far beyond the bbox in the ray direction
-                let extended = *origin + unit_dir * extension;
-                vertices.push(extended);
+                if let Some(exit) = ray_exit(*origin, *direction, closing) {
+                    vertices.push(exit);
+                }
+            }
+            // ...and add the box corners that belong to this cell. A point is in the cell
+            // when no Delaunay neighbour of the site is closer to it than the site is.
+            // Without the corners the cell would be closed by a straight chord between the
+            // two ray ends, which cuts into the cell when the rays point almost opposite ways.
+            let site = face.as_delaunay_vertex();
+            let dist2 = |a: Coord<T>, b: Coord<T>| {
+                let d = a - b;
+                d.x * d.x + d.y * d.y
+            };
+            let (min, max) = (closing.min(), closing.max());
+            for corner in [
+                min,
+                Coord { x: max.x, y: min.y },
+                max,
+                Coord { x: min.x, y: max.y },
+            ] {
+                let own = dist2(corner, site_coord);
+                if site
+                    .out_edges()
+                    .all(|edge| own <= dist2(corner, *edge.to().data()))
+                {
+                    vertices.push(corner);
+                }
             }
         }
 
@@ -660,6 +693,11 @@ where
             let angle_b = Float::atan2(b.y - site_coord.y, b.x - site_coord.x);
             angle_a.total_cmp(&angle_b)
         });
+        // A ray can leave the box exactly through a corner that was also added.
+        vertices.dedup();
+        if vertices.len() < 3 {
+            continue;
+        }
 
         vertices.push(vertices[0]);
         let poly = Polygon::new(LineString::new(vertices), vec![]);
@@ -701,6 +739,54 @@ where
     Rect::new((min_x, min_y), (max_x, max_y))
 }
 
+/// Smallest rectangle containing both `a` and `b`.
+fn rect_union<T: SpadeTriangulationFloat>(a: Rect<T>, b: Rect<T>) -> Rect<T> {
+    Rect::new(
+        (
+            Float::min(a.min().x, b.min().x),
+            Float::min(a.min().y, b.min().y),
+        ),
+        (
+            Float::max(a.max().x, b.max().x),
+            Float::max(a.max().y, b.max().y),
+        ),
+    )
+}
+
+/// Point where the ray from `origin` (inside `rect`) in `direction` leaves `rect`.
+/// Returns `None` for a zero or non-finite direction.
+fn ray_exit<T: SpadeTriangulationFloat>(
+    origin: Coord<T>,
+    direction: Coord<T>,
+    rect: Rect<T>,
+) -> Option<Coord<T>> {
+    let axis_limit = |o: T, d: T, min: T, max: T| {
+        if d > T::zero() {
+            Some((max - o) / d)
+        } else if d < T::zero() {
+            Some((min - o) / d)
+        } else {
+            None
+        }
+    };
+    let tx = axis_limit(origin.x, direction.x, rect.min().x, rect.max().x);
+    let ty = axis_limit(origin.y, direction.y, rect.min().y, rect.max().y);
+    let t = match (tx, ty) {
+        (Some(tx), Some(ty)) => Float::min(tx, ty),
+        (Some(t), None) | (None, Some(t)) => t,
+        (None, None) => return None,
+    };
+    debug_assert!(
+        rect.min().x <= origin.x
+            && origin.x <= rect.max().x
+            && rect.min().y <= origin.y
+            && origin.y <= rect.max().y,
+        "ray origin must lie inside the rectangle"
+    );
+    let exit = origin + direction * t;
+    (t.is_finite() && exit.x.is_finite() && exit.y.is_finite()).then_some(exit)
+}
+
 /// Compute a padded bounding box around the base bounds.
 ///
 /// Padding is calculated as `padding_factor * max(width, height)` and applied
@@ -720,7 +806,7 @@ mod tests {
     use crate::algorithm::Validation;
     use crate::wkt;
     use approx::assert_relative_eq;
-    use geo_types::{MultiLineString, MultiPolygon};
+    use geo_types::{MultiLineString, MultiPoint, MultiPolygon};
 
     #[test]
     fn voronoi_test_simple_triangle() {
@@ -1017,5 +1103,131 @@ mod tests {
             result.relate(&expected).is_equal_topo(),
             "Expected {expected:?}, got {result:?}"
         );
+    }
+
+    /// Checks that `cells` tile `clip` and that every site lies in a convex cell of its own.
+    /// Sites on the clip boundary (as with `VoronoiClip::Envelope`) are skipped, since
+    /// `contains` excludes the boundary.
+    fn assert_cells_tile(sites: &[Coord<f64>], cells: &[Polygon<f64>], clip: &Polygon<f64>) {
+        use crate::{Area, Contains, ConvexHull};
+
+        assert_eq!(cells.len(), sites.len());
+        let total: f64 = cells.iter().map(|c| c.unsigned_area()).sum();
+        assert_relative_eq!(total, clip.unsigned_area(), max_relative = 1e-6);
+        for cell in cells {
+            assert_relative_eq!(
+                cell.convex_hull().unsigned_area(),
+                cell.unsigned_area(),
+                max_relative = 1e-6
+            );
+        }
+        for site in sites.iter().filter(|site| clip.contains(*site)) {
+            let containing = cells.iter().filter(|c| c.contains(site)).count();
+            assert_eq!(containing, 1, "site {site:?} is in {containing} cells");
+        }
+    }
+
+    #[test]
+    fn voronoi_cells_tile_padded_box_when_rays_point_almost_opposite_ways() {
+        // https://github.com/georust/geo/issues/1564: boundary cells were closed by a
+        // straight chord between their far ray points, which cut into the cell when the
+        // two rays pointed almost opposite ways, leaving parts of the box in no cell.
+        for sites in [
+            vec![
+                Coord { x: 0.0, y: 0.0 },
+                Coord { x: 1.0, y: -6.0 },
+                Coord { x: 0.0, y: -6.0 },
+            ],
+            vec![
+                Coord { x: 3.2, y: 8.0 },
+                Coord { x: 3.9, y: 7.9 },
+                Coord { x: 6.1, y: 1.5 },
+            ],
+        ] {
+            let points: MultiPoint<f64> = sites.iter().map(|c| Point::from(*c)).collect();
+            let cells = points.voronoi_cells().unwrap();
+            let bounds = points.bounding_rect().unwrap();
+            let clip = padded_bounds(bounds, 0.5).to_polygon();
+            assert_cells_tile(&sites, &cells, &clip);
+        }
+    }
+
+    #[test]
+    fn voronoi_cells_fill_custom_boundary_far_larger_than_input() {
+        let sites = vec![
+            Coord { x: 0.0, y: 0.0 },
+            Coord { x: 1.0, y: 0.0 },
+            Coord { x: 0.0, y: 1.0 },
+            Coord { x: 1.0, y: 1.0 },
+        ];
+        let points: MultiPoint<f64> = sites.iter().map(|c| Point::from(*c)).collect();
+        let boundary = Rect::new(
+            Coord {
+                x: -100.0,
+                y: -100.0,
+            },
+            Coord { x: 100.0, y: 100.0 },
+        )
+        .to_polygon();
+        let cells = points
+            .voronoi_cells_with_params(VoronoiParams::new().clip(VoronoiClip::Polygon(&boundary)))
+            .unwrap();
+        assert_cells_tile(&sites, &cells, &boundary);
+    }
+
+    #[test]
+    fn voronoi_cells_tile_padded_box_for_pseudo_random_sites() {
+        // Small deterministic LCG so the test needs no random number crate.
+        let mut state: u64 = 0x2545_f491_4f6c_dd1d;
+        let mut next = || {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (state >> 11) as f64 / (1u64 << 53) as f64
+        };
+        for round in 0..200 {
+            let n = 3 + round % 20;
+            let mut sites: Vec<Coord<f64>> = Vec::new();
+            while sites.len() < n {
+                let c = Coord {
+                    x: (next() * 100.0).round() / 10.0,
+                    y: (next() * 100.0).round() / 10.0,
+                };
+                if !sites.contains(&c) {
+                    sites.push(c);
+                }
+            }
+            let points: MultiPoint<f64> = sites.iter().map(|c| Point::from(*c)).collect();
+            let Ok(cells) = points.voronoi_cells() else {
+                continue; // collinear draw
+            };
+            let bounds = points.bounding_rect().unwrap();
+            let clip = padded_bounds(bounds, 0.5).to_polygon();
+            assert_cells_tile(&sites, &cells, &clip);
+        }
+    }
+
+    #[test]
+    fn voronoi_cells_tile_envelope_and_lattice() {
+        // Cocircular sites: every lattice square gives two triangles with one circumcenter.
+        let mut sites = Vec::new();
+        for i in 0..5 {
+            for j in 0..5 {
+                sites.push(Coord {
+                    x: f64::from(i),
+                    y: f64::from(j),
+                });
+            }
+        }
+        let points: MultiPoint<f64> = sites.iter().map(|c| Point::from(*c)).collect();
+        let bounds = points.bounding_rect().unwrap();
+
+        let cells = points.voronoi_cells().unwrap();
+        assert_cells_tile(&sites, &cells, &padded_bounds(bounds, 0.5).to_polygon());
+
+        let cells = points
+            .voronoi_cells_with_params(VoronoiParams::new().clip(VoronoiClip::Envelope))
+            .unwrap();
+        assert_cells_tile(&sites, &cells, &bounds.to_polygon());
     }
 }
