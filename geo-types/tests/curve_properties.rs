@@ -920,3 +920,305 @@ fn surface_variants_round_trip<T: Num>(tc: TestCase) {
         _ => unreachable!(),
     }
 }
+
+// ---------------------------------------------------------------------------------------------
+// C. map_control_points
+// ---------------------------------------------------------------------------------------------
+
+properties!(
+    identity_map_is_exact_on_compound_curve,
+    identity_map_is_exact_on_curve_polygon,
+    map_keeps_compound_curve_valid,
+    map_keeps_curve_polygon_valid,
+    maps_compose,
+    map_is_pointwise_except_copies,
+    curve_map_agrees_with_inner,
+);
+
+/// A family of maps with a parameter. Some return non-finite values for finite input.
+trait Maps: Num {
+    const KINDS: u8;
+    fn map(kind: u8, k: Self, x: Self) -> Self;
+}
+
+macro_rules! float_maps {
+    ($t:ident) => {
+        impl Maps for $t {
+            const KINDS: u8 = 7;
+            fn map(kind: u8, k: Self, x: Self) -> Self {
+                match kind {
+                    0 => x,
+                    1 => k,
+                    2 => 1.0 / x,
+                    3 => x * k,
+                    4 => x + k,
+                    5 => x.signum(),
+                    _ => -x,
+                }
+            }
+        }
+    };
+}
+
+float_maps!(f64);
+float_maps!(f32);
+
+impl Maps for i32 {
+    const KINDS: u8 = 6;
+    fn map(kind: u8, k: Self, x: Self) -> Self {
+        match kind {
+            0 => x,
+            1 => k,
+            2 => x.checked_div(k).unwrap_or(0),
+            3 => x.wrapping_mul(k),
+            4 => x.wrapping_add(k),
+            _ => x.wrapping_neg(),
+        }
+    }
+}
+
+/// A map from the family in [`Maps`], with its parameters drawn from the full domain.
+fn coord_map<T: Maps>(tc: &TestCase) -> impl Fn(Coord<T>) -> Coord<T> + Copy {
+    let kind = || gs::integers::<u8>().max_value(T::KINDS - 1);
+    let (kx, ky) = (tc.draw_silent(kind()), tc.draw_silent(kind()));
+    let (px, py): (T, T) = (num(tc, Domain::All), num(tc, Domain::All));
+    tc.note(&format!(
+        "map: x -> kind {kx} ({px:?}), y -> kind {ky} ({py:?})"
+    ));
+    move |c: Coord<T>| Coord {
+        x: T::map(kx, px, c.x),
+        y: T::map(ky, py, c.y),
+    }
+}
+
+fn identity_map_is_exact_on_compound_curve<T: Num>(tc: TestCase) {
+    let cc: CompoundCurve<T> = draw(&tc, compound_curve);
+    assert_same!(cc.map_control_points(|c| c).unwrap(), cc);
+}
+
+fn identity_map_is_exact_on_curve_polygon<T: Num>(tc: TestCase) {
+    let p: CurvePolygon<T> = draw(&tc, curve_polygon);
+    assert_same!(p.map_control_points(|c| c).unwrap(), p);
+}
+
+/// The map fails only if a coordinate of the result is not finite, and otherwise gives a
+/// value that `try_new` accepts.
+fn map_keeps_compound_curve_valid<T: Maps>(tc: TestCase) {
+    let cc: CompoundCurve<T> = draw(&tc, compound_curve);
+    let f = coord_map::<T>(&tc);
+    match cc.map_control_points(f) {
+        Ok(mapped) => {
+            assert!(CompoundCurve::try_new(mapped.clone().into_inner()).is_ok());
+            assert!(points(&mapped).into_iter().all(is_finite));
+        }
+        Err(e) => {
+            assert_eq!(e, CurveError::NonFiniteCoordinate);
+            assert!(!points(&cc).into_iter().all(|c| is_finite(f(c))));
+        }
+    }
+}
+
+fn map_keeps_curve_polygon_valid<T: Maps>(tc: TestCase) {
+    let p: CurvePolygon<T> = draw(&tc, curve_polygon);
+    let f = coord_map::<T>(&tc);
+    match p.map_control_points(f) {
+        Ok(mapped) => {
+            let (exterior, interiors) = mapped.clone().into_inner();
+            assert!(CurvePolygon::try_new(exterior, interiors).is_ok());
+            assert!(points(&mapped).into_iter().all(is_finite));
+        }
+        Err(e) => {
+            assert_eq!(e, CurveError::NonFiniteCoordinate);
+            assert!(!points(&p).into_iter().all(|c| is_finite(f(c))));
+        }
+    }
+}
+
+/// Up to `==`: a copy made to keep a junction or ring exact can differ in the sign of zero.
+fn maps_compose<T: Maps>(tc: TestCase) {
+    let p: CurvePolygon<T> = draw(&tc, curve_polygon);
+    let f = coord_map::<T>(&tc);
+    let g = coord_map::<T>(&tc);
+    if let Ok(twice) = p
+        .map_control_points(f)
+        .and_then(|q| q.map_control_points(g))
+    {
+        assert_eq!(p.map_control_points(|c| g(f(c))), Ok(twice));
+    }
+}
+
+/// Every mapped point is `f` of the original, except a copy that keeps a junction or a ring
+/// exact: the start of a later segment, or the last point of a ring, takes the value of the
+/// point it must equal when the two images differ.
+fn map_is_pointwise_except_copies<T: Maps>(tc: TestCase) {
+    let p: CurvePolygon<T> = draw(&tc, curve_polygon);
+    let f = coord_map::<T>(&tc);
+    let Ok(mapped) = p.map_control_points(f) else {
+        return;
+    };
+    let rings = std::iter::once(p.exterior()).chain(p.interiors());
+    let mapped_rings = std::iter::once(mapped.exterior()).chain(mapped.interiors());
+    for (r, m) in rings.zip(mapped_rings) {
+        let (r, m) = (r.flat(), m.flat());
+        assert_eq!(r.len(), m.len());
+        let total: usize = r.iter().map(|(_, cs)| cs.len()).sum();
+        let mut prev_end: Option<Coord<T>> = None;
+        let mut first: Option<Coord<T>> = None;
+        let mut k = 0;
+        for ((kind_r, cr), (kind_m, cm)) in r.iter().zip(&m) {
+            assert_eq!(kind_r, kind_m);
+            assert_eq!(cr.len(), cm.len());
+            for (i, (a, b)) in cr.iter().zip(cm).enumerate() {
+                k += 1;
+                let image = f(*a);
+                let target = match (i, prev_end, first) {
+                    (0, Some(end), _) => Some(end),
+                    (_, _, Some(start)) if k == total => Some(start),
+                    _ => None,
+                };
+                let expected = match target {
+                    Some(t) if image != t => t,
+                    _ => image,
+                };
+                assert!(same_coord(*b, expected), "{b:?} != {expected:?}");
+                first.get_or_insert(*b);
+            }
+            if let Some(last) = cm.last() {
+                prev_end = Some(*last);
+            }
+        }
+    }
+}
+
+/// `Curve::map_control_points` is the inner type's map, rewrapped.
+fn curve_map_agrees_with_inner<T: Maps>(tc: TestCase) {
+    let c: Curve<T> = draw(&tc, curve);
+    let f = coord_map::<T>(&tc);
+    let expected: Result<Curve<T>, CurveError> = match &c {
+        Curve::LineString(x) => Curve::try_from(LineString(x.0.iter().map(|p| f(*p)).collect())),
+        Curve::CircularString(x) => x.map_control_points(f).map(Curve::from),
+        Curve::CompoundCurve(x) => x.map_control_points(f).map(Curve::from),
+        _ => unreachable!(),
+    };
+    match (c.map_control_points(f), expected) {
+        (Ok(a), Ok(b)) => assert_same!(a, b),
+        (a, b) => assert_eq!(a.err(), b.err()),
+    }
+}
+
+mod similarity_keeps_arcs {
+    #[hegel::test(test_cases = 2000)]
+    fn on_f64(tc: hegel::TestCase) {
+        super::similarity_keeps_arcs::<f64>(tc, 1e-9)
+    }
+    #[hegel::test(test_cases = 2000)]
+    fn on_f32(tc: hegel::TestCase) {
+        super::similarity_keeps_arcs::<f32>(tc, 1e-2)
+    }
+}
+
+trait Real: Num {
+    fn to_f64(self) -> f64;
+    fn from_f64(x: f64) -> Self;
+}
+
+impl Real for f64 {
+    fn to_f64(self) -> f64 {
+        self
+    }
+    fn from_f64(x: f64) -> Self {
+        x
+    }
+}
+
+impl Real for f32 {
+    fn to_f64(self) -> f64 {
+        self as f64
+    }
+    fn from_f64(x: f64) -> Self {
+        x as f32
+    }
+}
+
+/// The circumcentre and the signed area of the triangle `a b c`, in `f64`.
+fn circle(a: (f64, f64), b: (f64, f64), c: (f64, f64)) -> ((f64, f64), f64) {
+    let (bx, by) = (b.0 - a.0, b.1 - a.1);
+    let (cx, cy) = (c.0 - a.0, c.1 - a.1);
+    let d = 2.0 * (bx * cy - by * cx);
+    let (b2, c2) = (bx * bx + by * by, cx * cx + cy * cy);
+    let centre = (a.0 + (cy * b2 - by * c2) / d, a.1 + (bx * c2 - cx * b2) / d);
+    (centre, d / 4.0)
+}
+
+/// `map_control_points` gives the image arc under a similarity: the mapped control points lie
+/// on the image circle, and the direction is kept unless the map reflects.
+///
+/// The arcs are well conditioned: centre and translation within 10 of the origin, radius in
+/// [1, 10], scale in [0.5, 2], and at least 0.2 rad between consecutive control points. The
+/// tolerance, relative to the image radius, covers rounding to `T` and the conditioning of the
+/// circumcentre.
+fn similarity_keeps_arcs<T: Real>(tc: TestCase, tol: f64) {
+    let f = |lo: f64, hi: f64| gs::floats::<f64>().min_value(lo).max_value(hi);
+    let (cx, cy) = (tc.draw(f(-10.0, 10.0)), tc.draw(f(-10.0, 10.0)));
+    let r = tc.draw(f(1.0, 10.0));
+    let arcs = tc.draw(gs::integers::<usize>().min_value(1).max_value(3));
+    // 2 * arcs gaps of at least 0.2 rad, with a sum below 2π.
+    let gaps: Vec<f64> = tc.draw(
+        gs::vecs(f(0.2, 6.0 / (2 * arcs) as f64))
+            .min_size(2 * arcs)
+            .max_size(2 * arcs),
+    );
+    let theta0 = tc.draw(f(0.0, std::f64::consts::TAU));
+    let (phi, s, reflect) = (
+        tc.draw(f(0.0, std::f64::consts::TAU)),
+        tc.draw(f(0.5, 2.0)),
+        tc.draw(gs::booleans()),
+    );
+    let (tx, ty) = (tc.draw(f(-10.0, 10.0)), tc.draw(f(-10.0, 10.0)));
+
+    let mut theta = theta0;
+    let mut pts = vec![(cx + r * theta.cos(), cy + r * theta.sin())];
+    for g in &gaps {
+        theta += g;
+        pts.push((cx + r * theta.cos(), cy + r * theta.sin()));
+    }
+    let cs = CircularString::try_new(
+        pts.iter()
+            .map(|&(x, y)| Coord {
+                x: T::from_f64(x),
+                y: T::from_f64(y),
+            })
+            .collect(),
+    )
+    .unwrap();
+
+    let sim = |(x, y): (f64, f64)| {
+        let y = if reflect { -y } else { y };
+        (
+            s * (phi.cos() * x - phi.sin() * y) + tx,
+            s * (phi.sin() * x + phi.cos() * y) + ty,
+        )
+    };
+    let mapped = cs
+        .map_control_points(|c| {
+            let (x, y) = sim((c.x.to_f64(), c.y.to_f64()));
+            Coord {
+                x: T::from_f64(x),
+                y: T::from_f64(y),
+            }
+        })
+        .unwrap();
+
+    let image_centre = sim((cx, cy));
+    let image_r = s * r;
+    for arc in mapped.arcs() {
+        let [a, b, c] = arc.control_points().map(|p| (p.x.to_f64(), p.y.to_f64()));
+        let (centre, area) = circle(a, b, c);
+        let err = (centre.0 - image_centre.0).hypot(centre.1 - image_centre.1);
+        assert!(
+            err <= tol * image_r,
+            "centre {centre:?}, expected {image_centre:?}"
+        );
+        assert_eq!(area < 0.0, reflect, "signed area {area}");
+    }
+}
