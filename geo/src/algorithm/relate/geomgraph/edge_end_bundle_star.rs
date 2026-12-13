@@ -2,8 +2,8 @@ use super::{
     Dimensions, Direction, EdgeEnd, EdgeEndBundle, EdgeEndKey, GeometryGraph, IntersectionMatrix,
     LabeledEdgeEndBundle,
 };
+use crate::GeoFloat;
 use crate::coordinate_position::{CoordPos, CoordinatePosition};
-use crate::{Coord, GeoFloat, GeometryCow};
 
 /// An ordered list of [`EdgeEndBundle`]s around a [`RelateNodeFactory::Node`].
 ///
@@ -17,7 +17,6 @@ where
     F: GeoFloat,
 {
     edge_map: std::collections::BTreeMap<EdgeEndKey<F>, EdgeEndBundle<F>>,
-    point_in_area_location: Option<[CoordPos; 2]>,
 }
 
 #[derive(Clone, Debug)]
@@ -165,7 +164,6 @@ where
     pub(crate) fn new() -> Self {
         EdgeEndBundleStar {
             edge_map: std::collections::BTreeMap::new(),
-            point_in_area_location: None,
         }
     }
 
@@ -175,14 +173,6 @@ where
             .entry(edge_end.key().clone())
             .or_insert_with(|| EdgeEndBundle::new(*edge_end.coordinate()));
         bundle.insert(edge_end);
-    }
-
-    fn edge_end_bundles_iter(&self) -> impl Iterator<Item = &EdgeEndBundle<F>> {
-        self.edge_map.values()
-    }
-
-    fn edge_end_bundles_iter_mut(&mut self) -> impl Iterator<Item = &mut EdgeEndBundle<F>> {
-        self.edge_map.values_mut()
     }
 
     /// Compute labeling for the star's EdgeEndBundles, and use them to compute an overall label
