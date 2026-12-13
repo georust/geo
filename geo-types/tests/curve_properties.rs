@@ -734,3 +734,189 @@ fn polygon_conversion_follows_docs<T: Num>(tc: TestCase) {
         Err(e) => assert!(documented_failure, "{e}"),
     }
 }
+
+// ---------------------------------------------------------------------------------------------
+// B. Accessors and variants
+// ---------------------------------------------------------------------------------------------
+
+properties!(
+    arcs_rebuild_control_points,
+    curve_accessors_agree_with_inner,
+    has_curved_components_agrees_with_walk,
+    curve_variants_round_trip,
+    surface_variants_round_trip,
+);
+
+fn curve_polygon<T: Num>(tc: &TestCase) -> CurvePolygon<T> {
+    if size(tc, 0, 5) == 0 {
+        return CurvePolygon::empty();
+    }
+    let exterior = ring(tc, 2);
+    let interiors = (0..size(tc, 0, 3)).map(|_| ring(tc, 2)).collect();
+    CurvePolygon::try_new(exterior, interiors).unwrap()
+}
+
+fn surface<T: Num>(tc: &TestCase) -> Surface<T> {
+    if flip(tc) {
+        Surface::try_from(polygon(tc, Domain::Finite)).unwrap()
+    } else {
+        curve_polygon(tc).into()
+    }
+}
+
+fn multi_surface<T: Num>(tc: &TestCase) -> MultiSurface<T> {
+    MultiSurface::new((0..size(tc, 0, 3)).map(|_| surface(tc)).collect())
+}
+
+fn multi_curve<T: Num>(tc: &TestCase) -> MultiCurve<T> {
+    MultiCurve::new((0..size(tc, 0, 3)).map(|_| curve(tc)).collect())
+}
+
+impl<T: CoordNum> Parts<T> for Surface<T> {
+    fn parts(&self, out: &mut Vec<(Part, Vec<Coord<T>>)>) {
+        match self {
+            Surface::Polygon(x) => x.as_ref().parts(out),
+            Surface::CurvePolygon(x) => x.parts(out),
+            _ => unreachable!(),
+        }
+    }
+}
+
+impl<T: CoordNum> Parts<T> for MultiCurve<T> {
+    fn parts(&self, out: &mut Vec<(Part, Vec<Coord<T>>)>) {
+        self.curves().parts(out);
+    }
+}
+
+impl<T: CoordNum> Parts<T> for MultiSurface<T> {
+    fn parts(&self, out: &mut Vec<(Part, Vec<Coord<T>>)>) {
+        self.surfaces().parts(out);
+    }
+}
+
+fn arcs_rebuild_control_points<T: Num>(tc: TestCase) {
+    let cs: CircularString<T> = draw(&tc, |tc| circular_string(tc, 0));
+    let arcs: Vec<_> = cs.arcs().collect();
+    assert_eq!(cs.arcs().len(), arcs.len());
+    assert_eq!(cs.num_arcs(), arcs.len());
+    let mut rebuilt: Vec<Coord<T>> = arcs.first().map(|a| a.start).into_iter().collect();
+    for a in &arcs {
+        rebuilt.extend([a.mid, a.end]);
+    }
+    assert!(same_seq(&rebuilt, cs.control_points()));
+    for w in arcs.windows(2) {
+        assert!(same_coord(w[0].end, w[1].start));
+    }
+}
+
+fn curve_accessors_agree_with_inner<T: Num>(tc: TestCase) {
+    let c: Curve<T> = draw(&tc, curve);
+    let pts = points(&c);
+    let opt_same = |a: Option<Coord<T>>, b: Option<&Coord<T>>| match (a, b) {
+        (Some(a), Some(b)) => same_coord(a, *b),
+        (None, None) => true,
+        _ => false,
+    };
+    assert!(opt_same(c.start(), pts.first()));
+    assert!(opt_same(c.end(), pts.last()));
+    assert_eq!(c.is_empty(), pts.is_empty());
+    assert_eq!(c.is_closed(), closed(&c));
+    match &c {
+        Curve::LineString(x) => assert_eq!(c.is_closed(), x.is_closed() && !x.0.is_empty()),
+        Curve::CircularString(x) => {
+            assert_eq!(c.is_closed(), x.is_closed());
+            assert_eq!(c.is_empty(), x.is_empty());
+        }
+        Curve::CompoundCurve(x) => {
+            assert_eq!(c.is_closed(), x.is_closed());
+            assert_eq!(c.is_empty(), x.is_empty());
+        }
+        _ => unreachable!(),
+    }
+}
+
+fn curved<T: CoordNum>(x: &impl Parts<T>) -> bool {
+    x.flat().iter().any(|(kind, _)| *kind == Part::Arcs)
+}
+
+fn has_curved_components_agrees_with_walk<T: Num>(tc: TestCase) {
+    let (ms, mc): (MultiSurface<T>, MultiCurve<T>) =
+        draw(&tc, |tc| (multi_surface(tc), multi_curve(tc)));
+    assert_eq!(ms.has_curved_components(), curved(&ms));
+    assert_eq!(mc.has_curved_components(), curved(&mc));
+    for s in ms.surfaces() {
+        assert_eq!(s.has_curved_components(), curved(s));
+        if let Surface::CurvePolygon(p) = s {
+            assert_eq!(p.has_curved_components(), curved(p));
+        }
+    }
+    for c in mc.curves() {
+        assert_eq!(c.has_curved_components(), curved(c));
+        if let Curve::CompoundCurve(x) = c {
+            assert_eq!(x.has_curved_components(), curved(x));
+        }
+    }
+}
+
+fn mismatch<X: Debug>(r: Result<X, geo_types::Error>, expected: &str, found: &str) {
+    match r {
+        Err(geo_types::Error::MismatchedGeometry {
+            expected: e,
+            found: f,
+        }) => {
+            assert_eq!((e, f), (expected, found));
+        }
+        other => panic!("expected a mismatch error, found {other:?}"),
+    }
+}
+
+fn curve_variants_round_trip<T: Num>(tc: TestCase) {
+    use std::any::type_name;
+    let c: Curve<T> = draw(&tc, curve);
+    let ls = type_name::<Finite<LineString<T>>>();
+    let cs = type_name::<CircularString<T>>();
+    let cc = type_name::<CompoundCurve<T>>();
+    match c.clone() {
+        Curve::LineString(x) => {
+            assert_same!(Curve::from(x), c);
+            let back = Finite::<LineString<T>>::try_from(c.clone()).unwrap();
+            assert_same!(Curve::from(back), c);
+            mismatch(CircularString::try_from(c.clone()), cs, ls);
+            mismatch(CompoundCurve::try_from(c), cc, ls);
+        }
+        Curve::CircularString(x) => {
+            assert_same!(Curve::from(x.clone()), c);
+            assert_same!(CircularString::try_from(c.clone()).unwrap(), x);
+            mismatch(Finite::<LineString<T>>::try_from(c.clone()), ls, cs);
+            mismatch(CompoundCurve::try_from(c), cc, cs);
+        }
+        Curve::CompoundCurve(x) => {
+            assert_same!(Curve::from(x.clone()), c);
+            assert_same!(CompoundCurve::try_from(c.clone()).unwrap(), x);
+            mismatch(Finite::<LineString<T>>::try_from(c.clone()), ls, cc);
+            mismatch(CircularString::try_from(c), cs, cc);
+        }
+        _ => unreachable!(),
+    }
+}
+
+fn surface_variants_round_trip<T: Num>(tc: TestCase) {
+    use std::any::type_name;
+    let s: Surface<T> = draw(&tc, surface);
+    let p = type_name::<Finite<Polygon<T>>>();
+    let cp = type_name::<CurvePolygon<T>>();
+    match s.clone() {
+        Surface::Polygon(x) => {
+            assert_same!(Surface::from(x), s);
+            let back = Finite::<Polygon<T>>::try_from(s.clone()).unwrap();
+            assert_same!(Surface::from(back), s);
+            mismatch(CurvePolygon::try_from(s), cp, p);
+        }
+        Surface::CurvePolygon(x) => {
+            assert_same!(Surface::from(x.clone()), s);
+            assert_same!(CurvePolygon::try_from(s.clone()).unwrap(), x);
+            mismatch(Finite::<Polygon<T>>::try_from(s), p, cp);
+        }
+        _ => unreachable!(),
+    }
+}
