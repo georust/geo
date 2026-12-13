@@ -1222,3 +1222,170 @@ fn similarity_keeps_arcs<T: Real>(tc: TestCase, tol: f64) {
         assert_eq!(area < 0.0, reflect, "signed area {area}");
     }
 }
+
+// ---------------------------------------------------------------------------------------------
+// D. Debug, serde and scale
+// ---------------------------------------------------------------------------------------------
+
+properties!(
+    multi_curve_debug_agrees_with_multi_line_string,
+    multi_surface_debug_agrees_with_multi_polygon,
+    curve_polygon_debug_agrees_with_polygon,
+);
+
+fn multi_curve_debug_agrees_with_multi_line_string<T: Num>(tc: TestCase) {
+    let mls: MultiLineString<T> = draw(&tc, |tc| {
+        MultiLineString(
+            (0..size(tc, 0, 3))
+                .map(|_| line_string(tc, Domain::Finite, 0, 4))
+                .collect(),
+        )
+    });
+    let linear = format!("{mls:?}");
+    assert_eq!(
+        format!("{:?}", MultiCurve::try_from(mls).unwrap()),
+        linear.replacen("MULTILINESTRING", "MULTICURVE", 1)
+    );
+}
+
+fn multi_surface_debug_agrees_with_multi_polygon<T: Num>(tc: TestCase) {
+    let mp: MultiPolygon<T> = draw(&tc, |tc| {
+        MultiPolygon(
+            (0..size(tc, 0, 3))
+                .map(|_| polygon(tc, Domain::Finite))
+                .collect(),
+        )
+    });
+    let linear = format!("{mp:?}");
+    assert_eq!(
+        format!("{:?}", MultiSurface::try_from(mp).unwrap()),
+        linear.replacen("MULTIPOLYGON", "MULTISURFACE", 1)
+    );
+}
+
+fn curve_polygon_debug_agrees_with_polygon<T: Num>(tc: TestCase) {
+    let p: Polygon<T> = draw(&tc, |tc| polygon(tc, Domain::Finite));
+    if let Ok(cp) = CurvePolygon::try_from(p.clone()) {
+        assert_eq!(
+            format!("{cp:?}"),
+            format!("{p:?}").replacen("POLYGON", "CURVEPOLYGON", 1)
+        );
+    }
+}
+
+#[cfg(feature = "serde")]
+properties!(
+    circular_string_serde_agrees,
+    compound_curve_serde_agrees,
+    curve_polygon_serde_agrees,
+    serde_round_trips,
+);
+
+/// Deserialising a raw value agrees with building it through `try_new`. JSON cannot carry
+/// NaN or infinities, so the raw values are finite.
+#[cfg(feature = "serde")]
+fn serde_agrees<X: Debug + serde::de::DeserializeOwned>(
+    raw: serde_json::Value,
+    built: Result<X, CurveError>,
+    same: impl Fn(&X, &X) -> bool,
+) {
+    let read = serde_json::from_value::<X>(raw);
+    match (read, built) {
+        (Ok(a), Ok(b)) => assert!(same(&a, &b), "{a:?} != {b:?}"),
+        (Err(a), Err(b)) => assert_eq!(a.to_string(), b.to_string()),
+        (a, b) => panic!("serde: {a:?}, try_new: {b:?}"),
+    }
+}
+
+#[cfg(feature = "serde")]
+fn circular_string_serde_agrees<T: Num>(tc: TestCase) {
+    let pts: Vec<Coord<T>> = draw(&tc, |tc| coords(tc, Domain::Finite, 0, 9));
+    serde_agrees(
+        serde_json::to_value(&pts).unwrap(),
+        CircularString::try_new(pts),
+        |a, b| same(a, b),
+    );
+}
+
+#[cfg(feature = "serde")]
+fn compound_curve_serde_agrees<T: Num>(tc: TestCase) {
+    let segs: Vec<CompoundCurveSegment<T>> = draw(&tc, raw_segments);
+    serde_agrees(
+        serde_json::to_value(&segs).unwrap(),
+        CompoundCurve::try_new(segs),
+        |a, b| same(a, b),
+    );
+}
+
+#[cfg(feature = "serde")]
+fn curve_polygon_serde_agrees<T: Num>(tc: TestCase) {
+    let (exterior, interiors): (Curve<T>, Vec<Curve<T>>) = draw(&tc, |tc| {
+        let exterior = any_ring(tc);
+        let interiors = (0..size(tc, 0, 3)).map(|_| any_ring(tc)).collect();
+        (exterior, interiors)
+    });
+    let raw = serde_json::json!({ "exterior": exterior, "interiors": interiors });
+    serde_agrees(raw, CurvePolygon::try_new(exterior, interiors), |a, b| {
+        same(a, b)
+    });
+}
+
+/// Every value is finite, so JSON can carry all of them.
+#[cfg(feature = "serde")]
+fn serde_round_trips<T: Num>(tc: TestCase) {
+    let (ms, mc): (MultiSurface<T>, MultiCurve<T>) =
+        draw(&tc, |tc| (multi_surface(tc), multi_curve(tc)));
+    let read: MultiSurface<T> = serde_json::from_str(&serde_json::to_string(&ms).unwrap()).unwrap();
+    assert_same!(read, ms);
+    let read: MultiCurve<T> = serde_json::from_str(&serde_json::to_string(&mc).unwrap()).unwrap();
+    assert_same!(read, mc);
+}
+
+#[test]
+fn large_values() {
+    let n = 250_000;
+    let c = |i: usize| Coord {
+        x: i as f64,
+        y: (i % 7) as f64,
+    };
+    let cs = CircularString::try_new((0..2 * n + 1).map(c).collect()).unwrap();
+    let m = 100_000;
+    let segs: Vec<CompoundCurveSegment> = (0..m)
+        .map(|i| {
+            // The last segment ends at the start, to close the ring.
+            let end = if i == m - 1 { c(0) } else { c(2 * i + 2) };
+            if i % 2 == 0 {
+                CompoundCurveSegment::try_from(LineString(vec![c(2 * i), end])).unwrap()
+            } else {
+                CircularString::try_new(vec![c(2 * i), c(2 * i + 1), end])
+                    .unwrap()
+                    .into()
+            }
+        })
+        .collect();
+    let cc = CompoundCurve::try_new(segs).unwrap();
+    assert_eq!(
+        CurvePolygon::try_new(cc.clone().into(), vec![cs.clone().into()]).err(),
+        Some(CurveError::UnclosedRing(1))
+    );
+    let p = CurvePolygon::try_new(cc.clone().into(), vec![]).unwrap();
+    let ms = MultiSurface::new(vec![p.clone().into(); 10]);
+    let mc = MultiCurve::new(vec![cs.clone().into(), cc.clone().into()]);
+
+    assert!(format!("{ms:?}").starts_with("MULTISURFACE(CURVEPOLYGON(COMPOUNDCURVE("));
+    assert!(format!("{mc:?}").starts_with("MULTICURVE(CIRCULARSTRING("));
+    assert_eq!(ms.clone(), ms);
+    assert_eq!(cs.arcs().count(), n);
+    assert!(same(&p.map_control_points(|c| c).unwrap(), &p));
+    assert!(same(
+        &CompoundCurve::try_new(cc.clone().into_inner()).unwrap(),
+        &cc
+    ));
+    #[cfg(feature = "serde")]
+    {
+        let read: MultiSurface =
+            serde_json::from_str(&serde_json::to_string(&ms).unwrap()).unwrap();
+        assert!(same(&read, &ms));
+    }
+    drop((ms, mc));
+}

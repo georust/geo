@@ -55,4 +55,4 @@ thiserror = { version = "2.0.19", default-features = false }
 approx = ">= 0.4.0, < 0.6.0"
 hegeltest = "0.54.5"
 serde = "1"
-serde_json = "1"
+serde_json = { version = "1", features = ["float_roundtrip"] }
