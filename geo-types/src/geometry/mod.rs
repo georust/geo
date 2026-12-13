@@ -1,4 +1,5 @@
 pub(crate) mod coord;
+pub mod curve;
 pub(crate) mod geometry_collection;
 pub(crate) mod line;
 pub(crate) mod line_string;

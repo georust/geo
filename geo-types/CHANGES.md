@@ -1,5 +1,10 @@
 # Changes
 
+## Unreleased
+
+- Add experimental curved geometry types in `geo_types::curve`: `CircularArc`, `CircularString`, `CompoundCurve`, `Curve`, `CurvePolygon`, `Surface`, `MultiCurve` and `MultiSurface` (SQL/MM Part 3), with structural rules following GEOS. Every coordinate must be finite. They are storage types only: they are not `Geometry` variants and no `geo` algorithm accepts them. See `rfcs/2026-12-13-curved-geometry-types.md`.
+  - <https://github.com/georust/geo/issues/1671>
+
 ## 0.7.21 - 2026-11-24
 - Add support for `rstar` 0.14 via the `rstar_0_14` feature, alongside the existing `rstar` versions.
 - Fix the `rstar` envelope of an empty `LineString` (and so of a `Polygon` with an empty exterior, and any `MultiPolygon` containing one) covering the whole plane. It is now `AABB::new_empty()`, so empty geometries no longer match every envelope query.
