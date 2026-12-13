@@ -1,0 +1,736 @@
+//! Property tests for the curved geometry types.
+//!
+//! Raw input coordinates come from the full domain of each coordinate type, NaN and
+//! infinities included. Valid values are finite, as the types require. Extra weight goes to
+//! the values where exact comparison is delicate: signed zeros, infinities, subnormals and
+//! neighbouring floats.
+use std::fmt::Debug;
+
+use geo_types::curve::{
+    CircularArc, CircularString, CompoundCurve, CompoundCurveSegment, Curve, CurveError,
+    CurvePolygon, Finite, MultiCurve, MultiSurface, Surface,
+};
+use geo_types::{Coord, CoordNum, LineString, MultiLineString, MultiPolygon, Polygon};
+use hegel::generators::{self as gs, BoxedGenerator, Generator};
+use hegel::TestCase;
+
+// ---------------------------------------------------------------------------------------------
+// Coordinate types
+// ---------------------------------------------------------------------------------------------
+
+/// The part of a coordinate type's domain to draw from.
+#[derive(Clone, Copy, Debug)]
+enum Domain {
+    All,
+    Finite,
+}
+
+trait Num: CoordNum + Debug + Send + Sync + serde::Serialize + serde::de::DeserializeOwned {
+    fn values(domain: Domain) -> BoxedGenerator<'static, Self>;
+    fn specials() -> Vec<Self>;
+    fn admits(domain: Domain, x: Self) -> bool;
+    /// Exact equality: NaN equals NaN, and `0.0` differs from `-0.0`.
+    fn same(a: Self, b: Self) -> bool;
+}
+
+macro_rules! float_num {
+    ($t:ident) => {
+        impl Num for $t {
+            fn values(domain: Domain) -> BoxedGenerator<'static, Self> {
+                match domain {
+                    Domain::All => gs::floats::<$t>().boxed(),
+                    Domain::Finite => gs::floats::<$t>()
+                        .allow_nan(false)
+                        .allow_infinity(false)
+                        .boxed(),
+                }
+            }
+            fn specials() -> Vec<Self> {
+                vec![
+                    0.0,
+                    -0.0,
+                    1.0,
+                    $t::from_bits((1.0 as $t).to_bits() + 1),
+                    $t::MIN_POSITIVE / 2.0,
+                    $t::MAX,
+                    $t::NAN,
+                    $t::INFINITY,
+                    $t::NEG_INFINITY,
+                ]
+            }
+            fn admits(domain: Domain, x: Self) -> bool {
+                match domain {
+                    Domain::All => true,
+                    Domain::Finite => x.is_finite(),
+                }
+            }
+            fn same(a: Self, b: Self) -> bool {
+                a.total_cmp(&b).is_eq()
+            }
+        }
+    };
+}
+
+float_num!(f64);
+float_num!(f32);
+
+impl Num for i32 {
+    fn values(_: Domain) -> BoxedGenerator<'static, Self> {
+        gs::integers::<i32>().boxed()
+    }
+    fn specials() -> Vec<Self> {
+        vec![0, 1, -1, i32::MIN, i32::MAX]
+    }
+    fn admits(_: Domain, _: Self) -> bool {
+        true
+    }
+    fn same(a: Self, b: Self) -> bool {
+        a == b
+    }
+}
+
+fn is_finite<T: Num>(c: Coord<T>) -> bool {
+    T::admits(Domain::Finite, c.x) && T::admits(Domain::Finite, c.y)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Draw helpers. They draw silently; each property prints the finished value as WKT.
+// ---------------------------------------------------------------------------------------------
+
+fn num<T: Num>(tc: &TestCase, domain: Domain) -> T {
+    let specials: Vec<T> = T::specials()
+        .into_iter()
+        .filter(|x| T::admits(domain, *x))
+        .collect();
+    tc.draw_silent(hegel::one_of!(
+        gs::sampled_from(specials),
+        T::values(domain)
+    ))
+}
+
+fn coord<T: Num>(tc: &TestCase, domain: Domain) -> Coord<T> {
+    Coord {
+        x: num(tc, domain),
+        y: num(tc, domain),
+    }
+}
+
+fn size(tc: &TestCase, min: usize, max: usize) -> usize {
+    tc.draw_silent(gs::integers::<usize>().min_value(min).max_value(max))
+}
+
+fn flip(tc: &TestCase) -> bool {
+    tc.draw_silent(gs::booleans())
+}
+
+/// A coordinate equal to `c` under `==`, with the sign of each zero component sometimes
+/// flipped.
+fn alias<T: Num>(tc: &TestCase, c: Coord<T>) -> Coord<T> {
+    let minus_one = T::zero() - T::one();
+    let flip_zero = |v: T| {
+        if v == T::zero() && flip(tc) {
+            v * minus_one
+        } else {
+            v
+        }
+    };
+    Coord {
+        x: flip_zero(c.x),
+        y: flip_zero(c.y),
+    }
+}
+
+fn coords<T: Num>(tc: &TestCase, domain: Domain, min: usize, max: usize) -> Vec<Coord<T>> {
+    (0..size(tc, min, max)).map(|_| coord(tc, domain)).collect()
+}
+
+/// The control points of a `CircularString` with `min_arcs..=3` arcs.
+fn arc_points<T: Num>(tc: &TestCase, domain: Domain, min_arcs: usize) -> Vec<Coord<T>> {
+    let arcs = size(tc, min_arcs, 3);
+    let n = if arcs == 0 { 0 } else { 2 * arcs + 1 };
+    (0..n).map(|_| coord(tc, domain)).collect()
+}
+
+fn circular_string<T: Num>(tc: &TestCase, min_arcs: usize) -> CircularString<T> {
+    CircularString::try_new(arc_points(tc, Domain::Finite, min_arcs)).unwrap()
+}
+
+fn line_string<T: Num>(tc: &TestCase, domain: Domain, min: usize, max: usize) -> LineString<T> {
+    LineString(coords(tc, domain, min, max))
+}
+
+/// A segment before it is built: its kind and control points.
+struct Draft<T: CoordNum> {
+    line: bool,
+    pts: Vec<Coord<T>>,
+}
+
+impl<T: Num> Draft<T> {
+    /// A `valid` draft has at least 2 points (a line) or 1 arc.
+    fn draw(tc: &TestCase, valid: bool) -> Self {
+        let line = flip(tc);
+        let pts = if line {
+            coords(tc, Domain::Finite, if valid { 2 } else { 0 }, 4)
+        } else {
+            arc_points(tc, Domain::Finite, usize::from(valid))
+        };
+        Self { line, pts }
+    }
+
+    fn build(self) -> CompoundCurveSegment<T> {
+        if self.line {
+            CompoundCurveSegment::try_from(LineString(self.pts)).unwrap()
+        } else {
+            CircularString::try_new(self.pts).unwrap().into()
+        }
+    }
+}
+
+/// Segments of any size, with each start often equal to the previous end. Not validated.
+fn raw_segments<T: Num>(tc: &TestCase) -> Vec<CompoundCurveSegment<T>> {
+    let mut drafts: Vec<Draft<T>> = Vec::new();
+    for _ in 0..size(tc, 0, 4) {
+        let mut d = Draft::draw(tc, false);
+        let prev_end = drafts.last().and_then(|p| p.pts.last().copied());
+        if let (Some(end), Some(start)) = (prev_end, d.pts.first_mut()) {
+            if flip(tc) {
+                *start = alias(tc, end);
+            }
+        }
+        drafts.push(d);
+    }
+    drafts.into_iter().map(Draft::build).collect()
+}
+
+/// The drafts of a valid `CompoundCurve` with at least `min` segments.
+fn segment_drafts<T: Num>(tc: &TestCase, min: usize) -> Vec<Draft<T>> {
+    let mut drafts: Vec<Draft<T>> = Vec::new();
+    for _ in 0..size(tc, min, 4) {
+        let mut d = Draft::draw(tc, true);
+        if let Some(prev) = drafts.last_mut() {
+            let junction = coord(tc, Domain::Finite);
+            *prev.pts.last_mut().unwrap() = junction;
+            d.pts[0] = alias(tc, junction);
+        }
+        drafts.push(d);
+    }
+    drafts
+}
+
+fn compound_curve<T: Num>(tc: &TestCase) -> CompoundCurve<T> {
+    let segs = segment_drafts(tc, 0)
+        .into_iter()
+        .map(Draft::build)
+        .collect();
+    CompoundCurve::try_new(segs).unwrap()
+}
+
+/// Any curve, closed or not, empty or not.
+fn curve<T: Num>(tc: &TestCase) -> Curve<T> {
+    match size(tc, 0, 2) {
+        0 => Curve::try_from(line_string(tc, Domain::Finite, 0, 5)).unwrap(),
+        1 => circular_string(tc, 0).into(),
+        _ => compound_curve(tc).into(),
+    }
+}
+
+/// A closed, non-empty curve. A `LineString` ring has at least `min_line_points` points.
+fn ring<T: Num>(tc: &TestCase, min_line_points: usize) -> Curve<T> {
+    let start = coord(tc, Domain::Finite);
+    let end = alias(tc, start);
+    let close = |pts: &mut Vec<Coord<T>>| {
+        pts[0] = start;
+        *pts.last_mut().unwrap() = end;
+    };
+    match size(tc, 0, 2) {
+        0 => {
+            let mut pts = coords(tc, Domain::Finite, min_line_points.max(1), 6);
+            close(&mut pts);
+            Curve::try_from(LineString(pts)).unwrap()
+        }
+        1 => {
+            let mut pts = arc_points(tc, Domain::Finite, 1);
+            close(&mut pts);
+            CircularString::try_new(pts).unwrap().into()
+        }
+        _ => {
+            let mut drafts = segment_drafts(tc, 1);
+            drafts[0].pts[0] = start;
+            *drafts.last_mut().unwrap().pts.last_mut().unwrap() = end;
+            let segs = drafts.into_iter().map(Draft::build).collect();
+            CompoundCurve::try_new(segs).unwrap().into()
+        }
+    }
+}
+
+/// A ring candidate: closed, open or empty, possibly a one-point `LineString`.
+fn any_ring<T: Num>(tc: &TestCase) -> Curve<T> {
+    if flip(tc) {
+        ring(tc, 1)
+    } else {
+        curve(tc)
+    }
+}
+
+fn polygon<T: Num>(tc: &TestCase, domain: Domain) -> Polygon<T> {
+    let exterior = line_string(tc, domain, 0, 5);
+    let interiors = (0..size(tc, 0, 3))
+        .map(|_| line_string(tc, domain, 0, 5))
+        .collect();
+    Polygon::new(exterior, interiors)
+}
+
+/// A generator that runs a draw helper.
+struct Drawn<F>(F);
+
+impl<T, F: Fn(&TestCase) -> T + Send + Sync> Generator<T> for Drawn<F> {
+    fn do_draw(&self, tc: &TestCase) -> T {
+        (self.0)(tc)
+    }
+}
+
+/// Draw with `f` and print the result.
+fn draw<T: Debug>(tc: &TestCase, f: impl Fn(&TestCase) -> T + Send + Sync) -> T {
+    tc.draw(Drawn(f).print_as_debug())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Exact structural comparison
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Part {
+    Line,
+    Arcs,
+    Compound,
+    Ring,
+    Polygon,
+    CurvePolygon,
+    Member,
+}
+
+/// Every coordinate sequence in a value, in order, with markers for the structure around it.
+trait Parts<T: CoordNum> {
+    fn parts(&self, out: &mut Vec<(Part, Vec<Coord<T>>)>);
+
+    fn flat(&self) -> Vec<(Part, Vec<Coord<T>>)> {
+        let mut out = Vec::new();
+        self.parts(&mut out);
+        out
+    }
+}
+
+impl<T: CoordNum, P: Parts<T>> Parts<T> for [P] {
+    fn parts(&self, out: &mut Vec<(Part, Vec<Coord<T>>)>) {
+        for p in self {
+            out.push((Part::Member, vec![]));
+            p.parts(out);
+        }
+    }
+}
+
+impl<T: CoordNum, P: Parts<T>> Parts<T> for Vec<P> {
+    fn parts(&self, out: &mut Vec<(Part, Vec<Coord<T>>)>) {
+        self.as_slice().parts(out);
+    }
+}
+
+impl<T: CoordNum> Parts<T> for CircularString<T> {
+    fn parts(&self, out: &mut Vec<(Part, Vec<Coord<T>>)>) {
+        out.push((Part::Arcs, self.control_points().to_vec()));
+    }
+}
+
+impl<T: CoordNum> Parts<T> for CompoundCurveSegment<T> {
+    fn parts(&self, out: &mut Vec<(Part, Vec<Coord<T>>)>) {
+        let kind = match self {
+            CompoundCurveSegment::LineString(_) => Part::Line,
+            CompoundCurveSegment::CircularString(_) => Part::Arcs,
+            _ => unreachable!(),
+        };
+        out.push((kind, self.control_points().to_vec()));
+    }
+}
+
+impl<T: CoordNum> Parts<T> for CompoundCurve<T> {
+    fn parts(&self, out: &mut Vec<(Part, Vec<Coord<T>>)>) {
+        out.push((Part::Compound, vec![]));
+        for s in self.segments() {
+            s.parts(out);
+        }
+    }
+}
+
+impl<T: CoordNum> Parts<T> for Curve<T> {
+    fn parts(&self, out: &mut Vec<(Part, Vec<Coord<T>>)>) {
+        match self {
+            Curve::LineString(x) => out.push((Part::Line, x.0.clone())),
+            Curve::CircularString(x) => x.parts(out),
+            Curve::CompoundCurve(x) => x.parts(out),
+            _ => unreachable!(),
+        }
+    }
+}
+
+impl<T: CoordNum> Parts<T> for CurvePolygon<T> {
+    fn parts(&self, out: &mut Vec<(Part, Vec<Coord<T>>)>) {
+        out.push((Part::CurvePolygon, vec![]));
+        for r in std::iter::once(self.exterior()).chain(self.interiors()) {
+            out.push((Part::Ring, vec![]));
+            r.parts(out);
+        }
+    }
+}
+
+impl<T: CoordNum> Parts<T> for Polygon<T> {
+    fn parts(&self, out: &mut Vec<(Part, Vec<Coord<T>>)>) {
+        out.push((Part::Polygon, vec![]));
+        for r in std::iter::once(self.exterior()).chain(self.interiors()) {
+            out.push((Part::Line, r.0.clone()));
+        }
+    }
+}
+
+fn same_coord<T: Num>(a: Coord<T>, b: Coord<T>) -> bool {
+    T::same(a.x, b.x) && T::same(a.y, b.y)
+}
+
+fn same_seq<T: Num>(a: &[Coord<T>], b: &[Coord<T>]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(p, q)| same_coord(*p, *q))
+}
+
+fn same<T: Num>(a: &impl Parts<T>, b: &impl Parts<T>) -> bool {
+    let (a, b) = (a.flat(), b.flat());
+    a.len() == b.len()
+        && a.iter()
+            .zip(&b)
+            .all(|((ka, ca), (kb, cb))| ka == kb && same_seq(ca, cb))
+}
+
+macro_rules! assert_same {
+    ($a:expr, $b:expr) => {{
+        let (a, b) = (&$a, &$b);
+        assert!(same(a, b), "{a:?}\n  differs from\n{b:?}")
+    }};
+}
+
+/// The control points of a value, flattened, with junctions kept twice.
+fn points<T: CoordNum>(x: &impl Parts<T>) -> Vec<Coord<T>> {
+    x.flat().into_iter().flat_map(|(_, cs)| cs).collect()
+}
+
+// ---------------------------------------------------------------------------------------------
+// Models of the GEOS construction rules (`validateConstruction` in GEOS's LineString,
+// CircularString, CompoundCurve and Surface).
+// ---------------------------------------------------------------------------------------------
+
+/// GEOS checks every segment for emptiness before it checks contiguity.
+fn compound_model<T: CoordNum>(segs: &[CompoundCurveSegment<T>]) -> Result<(), CurveError> {
+    let min_points = |s: &CompoundCurveSegment<T>| match s {
+        CompoundCurveSegment::LineString(_) => 2,
+        CompoundCurveSegment::CircularString(_) => 3,
+        _ => unreachable!(),
+    };
+    if let Some(i) = segs
+        .iter()
+        .position(|s| s.control_points().len() < min_points(s))
+    {
+        return Err(CurveError::DegenerateSegment(i));
+    }
+    let gap = segs.windows(2).position(|w| {
+        let end = *w[0].control_points().last().unwrap();
+        end != w[1].control_points()[0]
+    });
+    match gap {
+        Some(i) => Err(CurveError::Discontinuous(i + 1)),
+        None => Ok(()),
+    }
+}
+
+fn closed<T: CoordNum>(c: &Curve<T>) -> bool {
+    let pts = points(c);
+    match (pts.first(), pts.last()) {
+        (Some(a), Some(b)) => a == b,
+        _ => false,
+    }
+}
+
+/// GEOS reads an untagged ring as a `LineString` (0 or > 1 points), then applies
+/// `Surface::validateConstruction`.
+fn polygon_model<T: CoordNum>(
+    exterior: &Curve<T>,
+    interiors: &[Curve<T>],
+) -> Result<(), CurveError> {
+    let one_point = |r: &Curve<T>| match r {
+        Curve::LineString(ls) => ls.0.len() == 1,
+        _ => false,
+    };
+    if let Some(i) = std::iter::once(exterior)
+        .chain(interiors)
+        .position(one_point)
+    {
+        return Err(CurveError::DegenerateRing(i));
+    }
+    let shell_empty = points(exterior).is_empty();
+    if !shell_empty && !closed(exterior) {
+        return Err(CurveError::UnclosedRing(0));
+    }
+    for (i, hole) in interiors.iter().enumerate() {
+        if shell_empty && !points(hole).is_empty() {
+            return Err(CurveError::EmptyExteriorWithInteriors);
+        }
+        if !closed(hole) {
+            return Err(CurveError::UnclosedRing(i + 1));
+        }
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Instantiation
+// ---------------------------------------------------------------------------------------------
+
+/// One test module per property, with one test per coordinate type.
+macro_rules! properties {
+    ($($name:ident),* $(,)?) => {$(
+        mod $name {
+            #[hegel::test(test_cases = 2000)]
+            fn on_f64(tc: hegel::TestCase) {
+                super::$name::<f64>(tc)
+            }
+            #[hegel::test(test_cases = 2000)]
+            fn on_f32(tc: hegel::TestCase) {
+                super::$name::<f32>(tc)
+            }
+            #[hegel::test(test_cases = 2000)]
+            fn on_i32(tc: hegel::TestCase) {
+                super::$name::<i32>(tc)
+            }
+        }
+    )*};
+}
+
+// ---------------------------------------------------------------------------------------------
+// A. Construction
+// ---------------------------------------------------------------------------------------------
+
+properties!(
+    circular_string_count_rule,
+    circular_string_try_from_agrees,
+    single_arc_round_trips,
+    line_string_conversions_agree,
+    polygon_conversions_agree,
+    compound_curve_follows_geos,
+    curve_polygon_follows_geos,
+    polygon_conversion_follows_docs,
+);
+
+/// `try_new` accepts 0 or an odd number >= 3 of finite points, and keeps them unchanged. The
+/// count is checked first.
+fn circular_string_count_rule<T: Num>(tc: TestCase) {
+    let pts: Vec<Coord<T>> = draw(&tc, |tc| coords(tc, Domain::All, 0, 9));
+    let n = pts.len();
+    let expected = if n != 0 && (n < 3 || n % 2 == 0) {
+        Err(CurveError::InvalidControlPointCount(n))
+    } else if !pts.iter().all(|c| is_finite(*c)) {
+        Err(CurveError::NonFiniteCoordinate)
+    } else {
+        Ok(())
+    };
+    match CircularString::try_new(pts.clone()) {
+        Ok(cs) => {
+            assert_eq!(expected, Ok(()));
+            assert!(same_seq(cs.control_points(), &pts));
+        }
+        Err(e) => assert_eq!(expected, Err(e)),
+    }
+}
+
+fn circular_string_try_from_agrees<T: Num>(tc: TestCase) {
+    let pts: Vec<Coord<T>> = draw(&tc, |tc| coords(tc, Domain::All, 0, 9));
+    match (
+        CircularString::try_new(pts.clone()),
+        CircularString::try_from(pts),
+    ) {
+        (Ok(a), Ok(b)) => assert_same!(a, b),
+        (a, b) => assert_eq!(a.err(), b.err()),
+    }
+}
+
+fn single_arc_round_trips<T: Num>(tc: TestCase) {
+    let [a, b, c]: [Coord<T>; 3] = draw(&tc, |tc| {
+        let start = coord(tc, Domain::All);
+        let end = if flip(tc) {
+            alias(tc, start)
+        } else {
+            coord(tc, Domain::All)
+        };
+        [start, coord(tc, Domain::All), end]
+    });
+    let arc = CircularArc::new(a, b, c);
+    assert_eq!(arc.is_full_circle(), a == c);
+    match CircularString::try_from(arc) {
+        Ok(cs) => {
+            let arcs: Vec<_> = cs.arcs().collect();
+            assert_eq!(arcs.len(), 1);
+            assert!(same_seq(&arcs[0].control_points(), &arc.control_points()));
+            assert_eq!(cs.is_closed(), arc.is_full_circle());
+        }
+        Err(e) => {
+            assert_eq!(e, CurveError::NonFiniteCoordinate);
+            assert!(![a, b, c].into_iter().all(is_finite));
+        }
+    }
+}
+
+/// Every conversion from `LineString` accepts exactly the finite ones, and keeps the
+/// coordinates.
+fn line_string_conversions_agree<T: Num>(tc: TestCase) {
+    let lines: Vec<LineString<T>> = draw(&tc, |tc| {
+        (0..size(tc, 1, 3))
+            .map(|_| line_string(tc, Domain::All, 0, 5))
+            .collect()
+    });
+    let finite = |ls: &LineString<T>| ls.0.iter().all(|c| is_finite(*c));
+    let ls = lines[0].clone();
+    let expected = if finite(&ls) {
+        Ok(())
+    } else {
+        Err(CurveError::NonFiniteCoordinate)
+    };
+    match Finite::try_new(ls.clone()) {
+        Ok(f) => {
+            assert_eq!(expected, Ok(()));
+            assert!(same_seq(&f.into_inner().0, &ls.0));
+        }
+        Err(e) => assert_eq!(expected, Err(e)),
+    }
+    match Curve::try_from(ls.clone()) {
+        Ok(c) => {
+            assert_eq!(expected, Ok(()));
+            assert!(same_seq(&points(&c), &ls.0));
+        }
+        Err(e) => assert_eq!(expected, Err(e)),
+    }
+    match CompoundCurveSegment::try_from(ls.clone()) {
+        Ok(s) => {
+            assert_eq!(expected, Ok(()));
+            assert!(same_seq(s.control_points(), &ls.0));
+        }
+        Err(e) => assert_eq!(expected, Err(e)),
+    }
+    match MultiCurve::try_from(MultiLineString(lines.clone())) {
+        Ok(mc) => {
+            assert!(lines.iter().all(finite));
+            let pts: Vec<Vec<Coord<T>>> = mc.curves().iter().map(points).collect();
+            assert_eq!(pts.len(), lines.len());
+            for (p, l) in pts.iter().zip(&lines) {
+                assert!(same_seq(p, &l.0));
+            }
+        }
+        Err(e) => {
+            assert_eq!(e, CurveError::NonFiniteCoordinate);
+            assert!(!lines.iter().all(finite));
+        }
+    }
+}
+
+/// Every conversion from `Polygon` to `Surface` accepts exactly the finite ones, and keeps the
+/// polygon.
+fn polygon_conversions_agree<T: Num>(tc: TestCase) {
+    let polygons: Vec<Polygon<T>> = draw(&tc, |tc| {
+        (0..size(tc, 1, 3))
+            .map(|_| polygon(tc, Domain::All))
+            .collect()
+    });
+    let finite = |p: &Polygon<T>| {
+        std::iter::once(p.exterior())
+            .chain(p.interiors())
+            .all(|r| r.0.iter().all(|c| is_finite(*c)))
+    };
+    let p = polygons[0].clone();
+    let expected = if finite(&p) {
+        Ok(())
+    } else {
+        Err(CurveError::NonFiniteCoordinate)
+    };
+    match Finite::try_new(p.clone()) {
+        Ok(f) => {
+            assert_eq!(expected, Ok(()));
+            assert_same!(f.into_inner(), p);
+        }
+        Err(e) => assert_eq!(expected, Err(e)),
+    }
+    match Surface::try_from(p.clone()) {
+        Ok(Surface::Polygon(f)) => {
+            assert_eq!(expected, Ok(()));
+            assert_same!(f.into_inner(), p);
+        }
+        Ok(other) => panic!("expected a Polygon, found {other:?}"),
+        Err(e) => assert_eq!(expected, Err(e)),
+    }
+    match MultiSurface::try_from(MultiPolygon(polygons.clone())) {
+        Ok(ms) => {
+            assert!(polygons.iter().all(finite));
+            assert_eq!(ms.surfaces().len(), polygons.len());
+            for (s, p) in ms.surfaces().iter().zip(&polygons) {
+                match s {
+                    Surface::Polygon(f) => assert_same!(f.as_ref().clone(), *p),
+                    other => panic!("expected a Polygon, found {other:?}"),
+                }
+            }
+        }
+        Err(e) => {
+            assert_eq!(e, CurveError::NonFiniteCoordinate);
+            assert!(!polygons.iter().all(finite));
+        }
+    }
+}
+
+fn compound_curve_follows_geos<T: Num>(tc: TestCase) {
+    let segs: Vec<CompoundCurveSegment<T>> = draw(&tc, raw_segments);
+    let result = CompoundCurve::try_new(segs.clone());
+    assert_eq!(result.as_ref().err().copied(), compound_model(&segs).err());
+    if let Ok(cc) = result {
+        let stored = cc.into_inner();
+        assert_same!(stored, segs);
+    }
+}
+
+fn curve_polygon_follows_geos<T: Num>(tc: TestCase) {
+    let (exterior, interiors): (Curve<T>, Vec<Curve<T>>) = draw(&tc, |tc| {
+        let exterior = any_ring(tc);
+        let interiors = (0..size(tc, 0, 3)).map(|_| any_ring(tc)).collect();
+        (exterior, interiors)
+    });
+    let expected = polygon_model(&exterior, &interiors);
+    let result = CurvePolygon::try_new(exterior.clone(), interiors.clone());
+    assert_eq!(result.as_ref().err().copied(), expected.err());
+    if let Ok(p) = result {
+        let (e, i) = p.into_inner();
+        assert_same!(e, exterior);
+        assert_same!(i, interiors);
+    }
+}
+
+/// The `TryFrom<Polygon>` docs: it fails for a non-finite coordinate, a one-point ring, an
+/// empty interior ring, or an empty exterior with a non-empty interior. Other `Polygon`s built
+/// with `Polygon::new` convert without loss.
+fn polygon_conversion_follows_docs<T: Num>(tc: TestCase) {
+    let p: Polygon<T> = draw(&tc, |tc| polygon(tc, Domain::All));
+    let rings = || std::iter::once(p.exterior()).chain(p.interiors());
+    let documented_failure = rings().any(|r| !r.0.iter().all(|c| is_finite(*c)))
+        || rings().any(|r| r.0.len() == 1)
+        || p.interiors().iter().any(|r| r.0.is_empty())
+        || (p.exterior().0.is_empty() && !p.interiors().is_empty());
+    match CurvePolygon::try_from(p.clone()) {
+        Ok(cp) => {
+            assert!(!documented_failure);
+            let line = |r: Curve<T>| Finite::<LineString<T>>::try_from(r).unwrap().into_inner();
+            let (exterior, interiors) = cp.into_inner();
+            let back = Polygon::new(line(exterior), interiors.into_iter().map(line).collect());
+            assert_same!(back, p);
+        }
+        Err(e) => assert!(documented_failure, "{e}"),
+    }
+}
