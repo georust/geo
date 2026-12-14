@@ -34,6 +34,10 @@ impl<T: CoordNum> Triangle<T> {
     ///
     /// If the vertices are given in clockwise order, they will be reversed.
     /// Degenerate triangles (collinear or identical vertices) are stored as-is.
+    ///
+    /// The orientation check is not robust: floating-point rounding can make a
+    /// nearly collinear triangle come out clockwise. Use `geo`'s
+    /// `triangle_winding_order` when exact orientation matters.
     pub fn new(v1: Coord<T>, v2: Coord<T>, v3: Coord<T>) -> Self {
         // determine cross product of input points. NB: non-robust
         let orientation = Point::from(v1).cross_prod(v2.into(), v3.into());
