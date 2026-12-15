@@ -5,18 +5,6 @@ use crate::geometry::{Coord, Line, LineString, MultiLineString, MultiPolygon, Po
 const LINE_STRING_INITIAL_MIN: usize = 2;
 const POLYGON_INITIAL_MIN: usize = 4;
 
-// Because the RDP algorithm is recursive, we can't assign an index to a point inside the loop
-// instead, we wrap a simple struct around index and point in a wrapper function,
-// passing that around instead, extracting either points or indices on the way back out
-#[derive(Copy, Clone)]
-struct RdpIndex<T>
-where
-    T: GeoFloat,
-{
-    index: usize,
-    coord: Coord<T>,
-}
-
 // Wrapper for the RDP algorithm, returning simplified points
 fn rdp<T, I: Iterator<Item = Coord<T>>, const INITIAL_MIN: usize>(
     coords: I,
@@ -25,121 +13,61 @@ fn rdp<T, I: Iterator<Item = Coord<T>>, const INITIAL_MIN: usize>(
 where
     T: GeoFloat,
 {
-    // Epsilon must be greater than zero for any meaningful simplification to happen
+    let coords: Vec<_> = coords.collect();
     if epsilon <= T::zero() {
-        return coords.collect::<Vec<Coord<T>>>();
+        return coords;
     }
-    let rdp_indices = &coords
-        .enumerate()
-        .map(|(idx, coord)| RdpIndex { index: idx, coord })
-        .collect::<Vec<RdpIndex<T>>>();
-    let mut simplified_len = rdp_indices.len();
-    let simplified_coords: Vec<_> =
-        compute_rdp::<T, INITIAL_MIN>(rdp_indices, &mut simplified_len, epsilon)
-            .into_iter()
-            .map(|rdpindex| rdpindex.coord)
-            .collect();
-    debug_assert_eq!(simplified_coords.len(), simplified_len);
-    simplified_coords
+    calculate_rdp_indices::<T, INITIAL_MIN>(&coords, epsilon)
+        .into_iter()
+        .map(|i| coords[i])
+        .collect()
 }
 
-// Wrapper for the RDP algorithm, returning simplified point indices
-fn calculate_rdp_indices<T, const INITIAL_MIN: usize>(
-    rdp_indices: &[RdpIndex<T>],
-    epsilon: T,
-) -> Vec<usize>
+// Ramer–Douglas–Peucker line simplification, returning the indices of the retained points.
+//
+// Segments are processed depth-first, left before right, using an explicit stack. Order matters:
+// once culling a segment would leave fewer than `INITIAL_MIN` points, that segment is kept whole,
+// so which segments get culled depends on the order they are visited in.
+fn calculate_rdp_indices<T, const INITIAL_MIN: usize>(coords: &[Coord<T>], epsilon: T) -> Vec<usize>
 where
     T: GeoFloat,
 {
-    if epsilon <= T::zero() {
-        return rdp_indices
-            .iter()
-            .map(|rdp_index| rdp_index.index)
-            .collect();
+    let n = coords.len();
+    if n < 3 || epsilon <= T::zero() {
+        return (0..n).collect();
     }
 
-    let mut simplified_len = rdp_indices.len();
-    let simplified_coords =
-        compute_rdp::<T, INITIAL_MIN>(rdp_indices, &mut simplified_len, epsilon)
-            .into_iter()
-            .map(|rdpindex| rdpindex.index)
-            .collect::<Vec<usize>>();
-    debug_assert_eq!(simplified_len, simplified_coords.len());
-    simplified_coords
-}
+    let mut out = Vec::new();
+    let mut remaining = n;
+    // Inclusive segments `first..=last`. Each emits every retained index except `last`,
+    // which belongs to the next segment (or is pushed after the loop).
+    let mut stack = vec![(0, n - 1)];
+    while let Some((first, last)) = stack.pop() {
+        if last - first < 2 {
+            out.push(first);
+            continue;
+        }
+        let line = Line::new(coords[first], coords[last]);
+        let (farthest, distance) = (first + 1..last)
+            .map(|i| (i, Euclidean.distance(coords[i], &line)))
+            .fold(
+                (first, T::zero()),
+                |best, cur| if cur.1 >= best.1 { cur } else { best },
+            );
 
-// Ramer–Douglas-Peucker line simplification algorithm
-// This function returns both the retained points, and their indices in the original geometry,
-// for more flexible use by FFI implementers
-fn compute_rdp<T, const INITIAL_MIN: usize>(
-    rdp_indices: &[RdpIndex<T>],
-    simplified_len: &mut usize,
-    epsilon: T,
-) -> Vec<RdpIndex<T>>
-where
-    T: GeoFloat,
-{
-    let (first, last) = match rdp_indices {
-        [] => return vec![],
-        &[only] => return vec![only],
-        &[first, last] => return vec![first, last],
-        &[first, .., last] => (first, last),
-    };
-
-    let first_last_line = Line::new(first.coord, last.coord);
-
-    // Find the farthest `RdpIndex` from `first_last_line`
-    let (farthest_index, farthest_distance) = rdp_indices
-        .iter()
-        .enumerate()
-        .take(rdp_indices.len() - 1) // Don't include the last index
-        .skip(1) // Don't include the first index
-        .map(|(index, rdp_index)| (index, Euclidean.distance(rdp_index.coord, &first_last_line)))
-        .fold(
-            (0usize, T::zero()),
-            |(farthest_index, farthest_distance), (index, distance)| {
-                if distance >= farthest_distance {
-                    (index, distance)
-                } else {
-                    (farthest_index, farthest_distance)
-                }
-            },
-        );
-    debug_assert_ne!(farthest_index, 0);
-
-    if farthest_distance > epsilon {
-        // The farthest index was larger than epsilon, so we will recursively simplify subsegments
-        // split by the farthest index.
-        let mut intermediate =
-            compute_rdp::<T, INITIAL_MIN>(&rdp_indices[..=farthest_index], simplified_len, epsilon);
-
-        intermediate.pop(); // Don't include the farthest index twice
-
-        intermediate.extend_from_slice(&compute_rdp::<T, INITIAL_MIN>(
-            &rdp_indices[farthest_index..],
-            simplified_len,
-            epsilon,
-        ));
-        return intermediate;
+        let interior = last - first - 1;
+        if distance > epsilon {
+            stack.push((farthest, last));
+            stack.push((first, farthest));
+        } else if remaining - interior < INITIAL_MIN {
+            out.extend(first..last);
+        } else {
+            remaining -= interior;
+            out.push(first);
+        }
     }
-
-    // The farthest index was less than or equal to epsilon, so we will retain only the first
-    // and last indices, resulting in the indices inbetween getting culled.
-
-    // Update `simplified_len` to reflect the new number of indices by subtracting the number
-    // of indices we're culling.
-    let number_culled = rdp_indices.len() - 2;
-    let new_length = *simplified_len - number_culled;
-
-    // If `simplified_len` is now lower than the minimum number of indices needed, then don't
-    // perform the culling and return the original input.
-    if new_length < INITIAL_MIN {
-        return rdp_indices.to_owned();
-    }
-    *simplified_len = new_length;
-
-    // Cull indices between `first` and `last`.
-    vec![first, last]
+    out.push(n - 1);
+    out
 }
 
 /// Per-ring retained-index output for the index-returning simplification
@@ -179,15 +107,7 @@ fn rdp_indices<T, const INITIAL_MIN: usize>(ring: &LineString<T>, epsilon: T) ->
 where
     T: GeoFloat,
 {
-    calculate_rdp_indices::<_, INITIAL_MIN>(
-        &ring
-            .0
-            .iter()
-            .enumerate()
-            .map(|(index, &coord)| RdpIndex { index, coord })
-            .collect::<Vec<RdpIndex<T>>>(),
-        epsilon,
-    )
+    calculate_rdp_indices::<_, INITIAL_MIN>(&ring.0, epsilon)
 }
 
 /// Simplifies a geometry.
