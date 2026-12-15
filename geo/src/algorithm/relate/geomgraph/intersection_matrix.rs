@@ -184,6 +184,11 @@ pub(crate) const LOCATION_ORDER: [CoordPos; 3] =
 /// assert_eq!(intersection_matrix, expected)
 /// ```
 ///
+/// With the `serde` feature, you can save and restore a matrix as a nine-character
+/// DE-9IM string such as `"1020F1102"`. Entries are written row by row, with both
+/// axes ordered interior, boundary, exterior. Each entry is `F` (empty), `0`, `1`,
+/// or `2`. The pattern symbols `T` and `*` are only valid in [`matches`](Self::matches).
+///
 /// # References
 ///
 /// For a description of the DE-9IM and the spatial predicates derived from it,
@@ -205,12 +210,6 @@ pub struct IntersectionMatrix(LocationArray<LocationArray<Dimensions>>);
 /// of elements, which is useful for debug / interop.
 #[derive(PartialEq, Eq, Clone, Copy)]
 struct LocationArray<T>([T; 3]);
-
-impl<T> LocationArray<T> {
-    fn iter(&self) -> impl Iterator<Item = &T> {
-        self.0.iter()
-    }
-}
 
 impl<T> std::ops::Index<CoordPos> for LocationArray<T> {
     type Output = T;
@@ -248,26 +247,54 @@ impl InvalidInputError {
 
 impl std::fmt::Debug for IntersectionMatrix {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        fn char_for_dim(dim: &Dimensions) -> &'static str {
-            match dim {
-                Dimensions::Empty => "F",
-                Dimensions::ZeroDimensional => "0",
-                Dimensions::OneDimensional => "1",
-                Dimensions::TwoDimensional => "2",
+        write!(f, "IntersectionMatrix({})", self.encode_de9im(&mut [0; 9]))
+    }
+}
+
+#[cfg(feature = "serde")]
+impl serde::Serialize for IntersectionMatrix {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.encode_de9im(&mut [0; 9]))
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for IntersectionMatrix {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct MatrixVisitor;
+
+        impl serde::de::Visitor<'_> for MatrixVisitor {
+            type Value = IntersectionMatrix;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a nine-character DE-9IM string")
+            }
+
+            fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Self::Value, E> {
+                value.parse().map_err(E::custom)
             }
         }
-        let text = self
-            .0
-            .iter()
-            .flat_map(|r| r.iter().map(char_for_dim))
-            .collect::<Vec<&str>>()
-            .join("");
 
-        write!(f, "IntersectionMatrix({text})")
+        deserializer.deserialize_str(MatrixVisitor)
     }
 }
 
 impl IntersectionMatrix {
+    fn encode_de9im<'a>(&self, buf: &'a mut [u8; 9]) -> &'a str {
+        let (rows, _) = buf.as_chunks_mut::<3>();
+        for (row, a) in rows.iter_mut().zip(LOCATION_ORDER) {
+            for (cell, b) in row.iter_mut().zip(LOCATION_ORDER) {
+                *cell = match self.get(a, b) {
+                    Dimensions::Empty => b'F',
+                    Dimensions::ZeroDimensional => b'0',
+                    Dimensions::OneDimensional => b'1',
+                    Dimensions::TwoDimensional => b'2',
+                };
+            }
+        }
+        std::str::from_utf8(buf).expect("DE-9IM symbols are ASCII")
+    }
+
     pub const fn empty() -> Self {
         IntersectionMatrix(LocationArray([LocationArray([Dimensions::Empty; 3]); 3]))
     }
@@ -890,6 +917,48 @@ mod tests {
     use crate::algorithm::Relate;
     use crate::geometry::*;
     use crate::wkt;
+
+    #[test]
+    fn debug_format() {
+        let matrix = IntersectionMatrix::from_str("102F01FF2").unwrap();
+        assert_eq!(format!("{matrix:?}"), "IntersectionMatrix(102F01FF2)");
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn serde_round_trip() {
+        let polygon = wkt!(POLYGON((0. 0.,0. 4.,4. 4.,4. 0.,0. 0.)));
+        let line = wkt!(LINESTRING(0. 2.,2. 2.));
+        for (matrix, json) in [
+            (polygon.relate(&line), r#""102F01FF2""#),
+            (line.relate(&polygon), r#""1FF00F212""#),
+            (IntersectionMatrix::empty(), r#""FFFFFFFFF""#),
+        ] {
+            assert_eq!(serde_json::to_string(&matrix).unwrap(), json);
+            let restored: IntersectionMatrix = serde_json::from_reader(json.as_bytes()).unwrap();
+            assert_eq!(restored, matrix);
+        }
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn serde_rejects_invalid_matrices() {
+        for json in [
+            r#""FFFFFFFF""#,
+            r#""FFFFFFFFFF""#,
+            r#""FFFFFFFF3""#,
+            r#""FFFFFFFFT""#,
+            r#""FFFFFFFF*""#,
+            r#""FFFFFFFé""#,
+            "102001212",
+            "null",
+        ] {
+            assert!(
+                serde_json::from_str::<IntersectionMatrix>(json).is_err(),
+                "{json}"
+            );
+        }
+    }
 
     #[test]
     fn test_crosses() {

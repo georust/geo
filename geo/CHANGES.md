@@ -4,6 +4,8 @@
 
 - FIX: `ChamberlainDuquetteArea` now subtracts the area of a polygon's holes whatever their winding order. Previously, a hole wound opposite to the exterior was added.
   - <https://github.com/georust/geo/issues/1657>
+- With the `serde` feature, `IntersectionMatrix` serializes and deserializes as a nine-character DE-9IM string.
+  - <https://github.com/georust/geo/issues/1669>
 
 ## 0.34.0 - 2026-11.24
 
