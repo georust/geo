@@ -181,7 +181,8 @@ pub(crate) const LOCATION_ORDER: [CoordPos; 3] =
 /// let b = wkt!(LINESTRING(2. 2.,6. 2.));
 /// let intersection_matrix = a.relate(&b);
 /// let expected = IntersectionMatrix::from_str("1020F1102").expect("valid DE-9IM specification");
-/// assert_eq!(intersection_matrix, expected)
+/// assert_eq!(intersection_matrix, expected);
+/// assert_eq!(intersection_matrix.to_string(), "1020F1102");
 /// ```
 ///
 /// # References
@@ -248,22 +249,69 @@ impl InvalidInputError {
 
 impl std::fmt::Debug for IntersectionMatrix {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        fn char_for_dim(dim: &Dimensions) -> &'static str {
-            match dim {
+        write!(f, "IntersectionMatrix({self})")
+    }
+}
+
+/// Formats the matrix as a nine-character DE-9IM string, such as `1020F1102`.
+///
+/// Each character is the dimension of the intersection between one part of A and one part of B:
+///
+/// | Character | Intersection |
+/// |-----------|--------------|
+/// | `F`       | empty        |
+/// | `0`       | points       |
+/// | `1`       | lines        |
+/// | `2`       | areas        |
+///
+/// The matrix is written row by row, so `1020F1102` represents:
+///
+/// |                | Interior B | Boundary B | Exterior B |
+/// |----------------|------------|------------|------------|
+/// | **Interior A** | `1`        | `0`        | `2`        |
+/// | **Boundary A** | `0`        | `F`        | `1`        |
+/// | **Exterior A** | `1`        | `0`        | `2`        |
+///
+/// The output can be parsed back with [`FromStr`].
+impl std::fmt::Display for IntersectionMatrix {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for dimensions in self.0.iter().flat_map(|row| row.iter()) {
+            f.write_str(match dimensions {
                 Dimensions::Empty => "F",
                 Dimensions::ZeroDimensional => "0",
                 Dimensions::OneDimensional => "1",
                 Dimensions::TwoDimensional => "2",
+            })?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(feature = "serde")]
+impl serde::Serialize for IntersectionMatrix {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for IntersectionMatrix {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct MatrixVisitor;
+
+        impl serde::de::Visitor<'_> for MatrixVisitor {
+            type Value = IntersectionMatrix;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a nine-character DE-9IM string")
+            }
+
+            fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Self::Value, E> {
+                value.parse().map_err(E::custom)
             }
         }
-        let text = self
-            .0
-            .iter()
-            .flat_map(|r| r.iter().map(char_for_dim))
-            .collect::<Vec<&str>>()
-            .join("");
 
-        write!(f, "IntersectionMatrix({text})")
+        deserializer.deserialize_str(MatrixVisitor)
     }
 }
 
@@ -890,6 +938,56 @@ mod tests {
     use crate::algorithm::Relate;
     use crate::geometry::*;
     use crate::wkt;
+
+    #[test]
+    fn debug_format() {
+        let matrix = IntersectionMatrix::from_str("102F01FF2").unwrap();
+        assert_eq!(format!("{matrix:?}"), "IntersectionMatrix(102F01FF2)");
+    }
+
+    #[test]
+    fn string_round_trip() {
+        let polygon = wkt!(POLYGON((0. 0.,0. 4.,4. 4.,4. 0.,0. 0.)));
+        let line = wkt!(LINESTRING(0. 2.,2. 2.));
+        for (matrix, string) in [
+            (polygon.relate(&line), "102F01FF2"),
+            (line.relate(&polygon), "1FF00F212"),
+            (IntersectionMatrix::empty(), "FFFFFFFFF"),
+        ] {
+            assert_eq!(matrix.to_string(), string);
+            assert_eq!(IntersectionMatrix::from_str(string).unwrap(), matrix);
+        }
+    }
+
+    #[test]
+    fn from_str_rejects_invalid_matrices() {
+        for string in [
+            "FFFFFFFF",
+            "FFFFFFFFFF",
+            "FFFFFFFF3",
+            "FFFFFFFFT",
+            "FFFFFFFF*",
+            "FFFFFFFé",
+        ] {
+            assert!(IntersectionMatrix::from_str(string).is_err(), "{string}");
+        }
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn deserialize() {
+        use serde::Deserialize;
+        use serde::de::value::{Error, StrDeserializer};
+
+        let valid = StrDeserializer::<Error>::new("102F01FF2");
+        assert_eq!(
+            IntersectionMatrix::deserialize(valid).unwrap(),
+            IntersectionMatrix::from_str("102F01FF2").unwrap()
+        );
+
+        let invalid = StrDeserializer::<Error>::new("FFFFFFFFT");
+        assert!(IntersectionMatrix::deserialize(invalid).is_err());
+    }
 
     #[test]
     fn test_crosses() {
