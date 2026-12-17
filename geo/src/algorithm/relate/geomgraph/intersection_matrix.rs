@@ -184,6 +184,11 @@ pub(crate) const LOCATION_ORDER: [CoordPos; 3] =
 /// assert_eq!(intersection_matrix, expected)
 /// ```
 ///
+/// ## Serialization
+///
+/// With the `serde` feature enabled, an `IntersectionMatrix` is serialized as its DE-9IM string
+/// (such as `"1020F1102"`), so a computed matrix can be stored and read back later.
+///
 /// # References
 ///
 /// For a description of the DE-9IM and the spatial predicates derived from it,
@@ -246,7 +251,10 @@ impl InvalidInputError {
     }
 }
 
-impl std::fmt::Debug for IntersectionMatrix {
+/// Displays an [`IntersectionMatrix`] as its DE-9IM string, like `1020F1102`.
+struct De9imString<'a>(&'a IntersectionMatrix);
+
+impl std::fmt::Display for De9imString<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         fn char_for_dim(dim: &Dimensions) -> &'static str {
             match dim {
@@ -256,14 +264,48 @@ impl std::fmt::Debug for IntersectionMatrix {
                 Dimensions::TwoDimensional => "2",
             }
         }
-        let text = self
-            .0
-            .iter()
-            .flat_map(|r| r.iter().map(char_for_dim))
-            .collect::<Vec<&str>>()
-            .join("");
+        for row in self.0.0.iter() {
+            for dim in row.iter() {
+                f.write_str(char_for_dim(dim))?;
+            }
+        }
+        Ok(())
+    }
+}
 
-        write!(f, "IntersectionMatrix({text})")
+impl std::fmt::Debug for IntersectionMatrix {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "IntersectionMatrix({})", De9imString(self))
+    }
+}
+
+/// Serializes as the DE-9IM string, like `"1020F1102"`.
+#[cfg(feature = "serde")]
+impl serde::Serialize for IntersectionMatrix {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(&De9imString(self))
+    }
+}
+
+/// Deserializes from a DE-9IM string, like `"1020F1102"`.
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for IntersectionMatrix {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct De9imVisitor;
+
+        impl serde::de::Visitor<'_> for De9imVisitor {
+            type Value = IntersectionMatrix;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a DE-9IM string of 9 characters, each one of '0', '1', '2' or 'F'")
+            }
+
+            fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                v.parse().map_err(E::custom)
+            }
+        }
+
+        deserializer.deserialize_str(De9imVisitor)
     }
 }
 
@@ -912,6 +954,47 @@ mod tests {
         let b: Geometry<_> = wkt! { LINESTRING (3.4 15.7, 2.2 11.3, 5.8 11.4) }.into();
         let relate_ab = a.relate(&b);
         assert!(relate_ab.is_crosses());
+    }
+
+    #[cfg(feature = "serde")]
+    mod serde_tests {
+        use super::*;
+        use serde_test::{Token, assert_de_tokens_error, assert_tokens};
+
+        #[test]
+        fn round_trips_as_de9im_string() {
+            let a = wkt! { POLYGON((0. 0.,0. 4.,4. 4.,4. 0.,0. 0.)) };
+            let b = wkt! { LINESTRING(2. 2.,6. 2.) };
+            assert_tokens(&a.relate(&b), &[Token::Str("1020F1102")]);
+
+            // every dimension in every row and column
+            for de9im in ["FFFFFFFFF", "012F012F0", "2F01F0120", "FF2F01212"] {
+                let matrix = IntersectionMatrix::from_str(de9im).unwrap();
+                assert_tokens(&matrix, &[Token::Str(de9im)]);
+            }
+        }
+
+        #[test]
+        fn rejects_invalid_de9im_string() {
+            assert_de_tokens_error::<IntersectionMatrix>(
+                &[Token::Str("1020F110")],
+                "invalid input:  Expected dimensions length 9, found: 8",
+            );
+            // `T` and `*` belong to a matching pattern, not to a matrix
+            assert_de_tokens_error::<IntersectionMatrix>(
+                &[Token::Str("T*F**FFF*")],
+                "invalid input:  expected '0', '1', '2', or 'F'. Found: T",
+            );
+        }
+
+        #[test]
+        fn rejects_non_string() {
+            assert_de_tokens_error::<IntersectionMatrix>(
+                &[Token::U8(2)],
+                "invalid type: integer `2`, expected a DE-9IM string of 9 characters, \
+                 each one of '0', '1', '2' or 'F'",
+            );
+        }
     }
 
     mod test_matches {

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Implement `serde::Serialize` and `serde::Deserialize` for `IntersectionMatrix`, behind the `serde` feature. A matrix is serialized as its DE-9IM string, such as `"1020F1102"`.
+  - <https://github.com/georust/geo/issues/1669>
 - FIX: `ChamberlainDuquetteArea` now subtracts the area of a polygon's holes whatever their winding order. Previously, a hole wound opposite to the exterior was added.
   - <https://github.com/georust/geo/issues/1657>
 - FIX: `triangle_winding_order` uses the robust orientation predicate, so it agrees with `Winding::winding_order`. It used to return `Some(Clockwise)` for some degenerate triangles, such as one with two identical vertices, and could get the winding of a nearly collinear triangle wrong.

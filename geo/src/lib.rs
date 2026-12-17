@@ -245,7 +245,7 @@
 //!     - Enables coordinate conversion and transformation of `Point` geometries using the [`proj` crate]
 //!     - ☐ Disabled by default
 //! - `serde`:
-//!     - Allows geometry types to be serialized and deserialized with [Serde]
+//!     - Allows geometry types and [`IntersectionMatrix`](relate::IntersectionMatrix) to be serialized and deserialized with [Serde]
 //!     - ☐ Disabled by default
 //! - `multithreading`:
 //!     - Enables multithreading support (via Rayon), and activates the `multithreading` flag
