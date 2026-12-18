@@ -95,17 +95,12 @@ impl<F: CoordFloat> Distance<F, &Point<F>, &Line<F>> for Euclidean {
 
 impl<F: CoordFloat> Distance<F, &Point<F>, &LineString<F>> for Euclidean {
     fn distance(&self, origin: &Point<F>, destination: &LineString<F>) -> F {
-        // A LineString with one coord has no segments.
-        if let [coord] = destination.0.as_slice() {
-            return self.distance(origin.0, *coord);
+        match destination.0.as_slice() {
+            [] => F::zero(),
+            // A LineString with one coord has no segments.
+            [coord] => self.distance(origin.0, *coord),
+            coords => min_segment_distance(origin.0, coords),
         }
-        // No need to continue if the point is on the LineString, or it's empty
-        if destination.0.is_empty()
-            || geo_types::private_utils::line_string_contains_point(destination, *origin)
-        {
-            return F::zero();
-        }
-        min_segment_distance(origin.0, &destination.0)
     }
 }
 
@@ -1311,6 +1306,26 @@ mod test {
         let dist = Euclidean.distance(&p, &ls);
         assert_relative_eq!(dist, 0.0);
     }
+    // The point lies on the interior of a segment.
+    #[test]
+    fn point_linestring_on_segment_test() {
+        let ls = wkt!(LINESTRING(0. 0.,4. 2.,8. 0.));
+        assert_eq!(Euclidean.distance(&wkt!(POINT(6. 1.)), &ls), 0.0);
+    }
+
+    // The point is two ulps of 0.5 from the line, and not on it.
+    #[test]
+    fn point_linestring_near_segment_test() {
+        let ls = wkt!(LINESTRING(0. 0.,1. 1.));
+        let p = wkt!(POINT(0.5000000000000002 0.5));
+        assert_relative_eq!(
+            Euclidean.distance(&p, &ls),
+            1.570092458683775e-16,
+            epsilon = 0.0,
+            max_relative = 1e-15
+        );
+    }
+
     #[test]
     // Point to LineString, closed triangle
     fn point_linestring_triangle_test() {

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `Euclidean` distance between a `Point` and a `LineString` no longer returns 0 for a point a few ulps off the line, such as `POINT(0.5000000000000002 0.5)` and `LINESTRING(0 0,1 1)`. It no longer tests first whether the point is on the line, which makes it about twofold faster.
+
 - Add the `simd` feature. With it, `Euclidean` distance between a `Point` and a `Polygon` with `f64` coordinates uses SIMD instructions, and gives the same result. It is about twofold faster on an x86 CPU with SSE4.2 and no AVX2, and no faster on Apple M2.
 
 - Speed up `Euclidean` distance between a `Point` and a `Polygon` about threefold: take the nearest segment of each ring with the kernel of the `Point`–`LineString` distance. An empty interior ring no longer makes the distance 0.
