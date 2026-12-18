@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Speed up `Euclidean` distance between a `Point` and a `Polygon` about threefold: take the nearest segment of each ring with the kernel of the `Point`–`LineString` distance. An empty interior ring no longer makes the distance 0.
+
 - Speed up `Euclidean` distance between a `Point` and a `LineString` about twofold: compare squared distances to the segments and take one square root.
 
 - Speed up `HausdorffDistance` about fivefold: compare squared distances and take one square root.

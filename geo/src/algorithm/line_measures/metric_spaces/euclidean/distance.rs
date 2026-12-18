@@ -115,24 +115,14 @@ impl<F: GeoFloat> Distance<F, &Point<F>, &Polygon<F>> for Euclidean {
         if polygon.exterior().0.is_empty() || polygon.intersects(point) {
             return F::zero();
         }
-        // fold the minimum interior ring distance if any, followed by the exterior
-        // shell distance, returning the minimum of the two distances
-        polygon
-            .interiors()
-            .iter()
-            .map(|ring| self.distance(point, ring))
-            .fold(Bounded::max_value(), |accum: F, val| accum.min(val))
-            .min(
-                polygon
-                    .exterior()
-                    .lines()
-                    .map(|line| {
-                        ::geo_types::private_utils::line_segment_distance(
-                            point.0, line.start, line.end,
-                        )
-                    })
-                    .fold(Bounded::max_value(), |accum, val| accum.min(val)),
-            )
+        // The point is not on a ring, so the nearest segment gives the distance. A ring with
+        // fewer than two coordinates has no segments.
+        std::iter::once(polygon.exterior())
+            .chain(polygon.interiors())
+            .map(|ring| min_segment_distance(point.0, &ring.0))
+            .fold(Bounded::max_value(), |accum: F, distance| {
+                accum.min(distance)
+            })
     }
 }
 
@@ -1222,6 +1212,14 @@ mod test {
 
         // 0.41036467732879783 <-- Shapely
         assert_relative_eq!(dist, 0.41036467732879767);
+    }
+
+    // An empty interior ring has no segments, and does not change the distance.
+    #[test]
+    fn point_polygon_empty_interior_test() {
+        let exterior = wkt!(LINESTRING(0. 0.,10. 0.,10. 10.,0. 10.,0. 0.));
+        let polygon = Polygon::new(exterior, vec![wkt!(LINESTRING EMPTY)]);
+        assert_relative_eq!(Euclidean.distance(&wkt!(POINT(13. 4.)), &polygon), 3.0);
     }
 
     #[test]

@@ -145,6 +145,17 @@ fn criterion_benchmark(c: &mut criterion::Criterion) {
             }
         });
     });
+
+    c.bench_function("Point Polygon Euclidean distance f64", |bencher| {
+        let ls = geo_test_fixtures::norway_main::<f64>();
+        let points = grid_points(&ls);
+        let polygon = Polygon::new(ls, vec![]);
+        bencher.iter(|| {
+            for point in &points {
+                criterion::black_box(Euclidean.distance(point, &polygon));
+            }
+        });
+    });
 }
 
 /// 100 points on a 10 by 10 grid over the bounding rectangle of `ls`.
