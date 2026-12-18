@@ -9,9 +9,13 @@
 //! underflows, or if the squared distance to it is not finite or is too small for an accurate
 //! square root. For such a segment, the kernel uses [`line_segment_distance`], which scales the
 //! vectors.
+//!
+//! With the `simd` feature, [`simd::min_segment_distance_f64`] does the same operations in the
+//! same order on the native `f64` vector width of the CPU, and gives the same result.
+//! [`min_segment_distance_dispatch`] uses it for `f64` through [`GeoNum`](crate::GeoNum).
 
 use crate::utils::sqrt_of_sum_of_squares_is_accurate;
-use crate::{Coord, CoordFloat};
+use crate::{Coord, CoordFloat, GeoFloat};
 use geo_types::private_utils::line_segment_distance;
 
 /// The distance from `point` to the nearest segment of `coords`. It is `T::max_value()` if
@@ -22,6 +26,15 @@ pub(crate) fn min_segment_distance<T: CoordFloat>(point: Coord<T>, coords: &[Coo
         nearest.add(point, segment[0], segment[1]);
     }
     nearest.distance()
+}
+
+/// [`min_segment_distance`], from a SIMD kernel where `T` has one.
+pub(crate) fn min_segment_distance_dispatch<T: GeoFloat>(
+    point: Coord<T>,
+    coords: &[Coord<T>],
+) -> T {
+    T::simd_min_segment_distance(point, coords)
+        .unwrap_or_else(|| min_segment_distance(point, coords))
 }
 
 /// The running minimum of [`min_segment_distance`]: the minimum squared distance to the segments
@@ -90,6 +103,164 @@ fn segment_squared_distance<T: CoordFloat>(
     let cross_in_range =
         before || beyond || (cross_squared.is_finite() && cross_squared >= T::min_positive_value());
     (cross_in_range && sqrt_of_sum_of_squares_is_accurate(squared)).then_some(squared)
+}
+
+#[cfg(feature = "simd")]
+pub(crate) mod simd {
+    use super::Nearest;
+    use crate::Coord;
+    use fearless_simd::{Level, Select, Simd, SimdBase, SimdFloat, SimdMask, dispatch};
+
+    /// [`min_segment_distance`](super::min_segment_distance) for `f64`, on the SIMD level that
+    /// the CPU supports.
+    pub(crate) fn min_segment_distance_f64(point: Coord<f64>, coords: &[Coord<f64>]) -> f64 {
+        dispatch!(Level::new(), simd => min_segment_distance::<_, UNROLL>(simd, point, coords))
+    }
+
+    /// The number of vectors in one iteration, each with its own accumulator.
+    const UNROLL: usize = 2;
+
+    #[inline(always)]
+    fn min_segment_distance<S: Simd, const N: usize>(
+        simd: S,
+        point: Coord<f64>,
+        coords: &[Coord<f64>],
+    ) -> f64 {
+        let lanes = S::f64s::LEN;
+        let mut squared = [S::f64s::splat(simd, f64::INFINITY); N];
+        let mut nearest = Nearest::new();
+        // Each chunk holds the start coordinates of `N * lanes` segments and the end coordinate
+        // of the last one.
+        let mut rest = coords;
+        for chunk in coords.windows(N * lanes + 1).step_by(N * lanes) {
+            for (k, squared) in squared.iter_mut().enumerate() {
+                let vector = &chunk[k * lanes..=(k + 1) * lanes];
+                add_vector(simd, point, vector, squared, &mut nearest);
+            }
+            rest = &rest[N * lanes..];
+        }
+        for segment in rest.windows(2) {
+            nearest.add(point, segment[0], segment[1]);
+        }
+        for squared in squared {
+            nearest.squared = nearest.squared.min(squared.reduce_min());
+        }
+        nearest.distance()
+    }
+
+    /// Add the `lanes` segments of `chunk`, which holds `lanes + 1` coordinates, to `squared`, or
+    /// to `nearest` where they are out of range.
+    #[inline(always)]
+    fn add_vector<S: Simd>(
+        simd: S,
+        point: Coord<f64>,
+        chunk: &[Coord<f64>],
+        squared: &mut S::f64s,
+        nearest: &mut Nearest<f64>,
+    ) {
+        let x0 = S::f64s::from_fn(simd, |i| chunk[i].x);
+        let y0 = S::f64s::from_fn(simd, |i| chunk[i].y);
+        let x1 = S::f64s::from_fn(simd, |i| chunk[i + 1].x);
+        let y1 = S::f64s::from_fn(simd, |i| chunk[i + 1].y);
+        let (dx, dy) = (x1 - x0, y1 - y0);
+        let (x, y) = (S::f64s::splat(simd, point.x), S::f64s::splat(simd, point.y));
+        let (px, py) = (x - x0, y - y0);
+        let (qx, qy) = (x - x1, y - y1);
+        let d_squared = dx * dx + dy * dy;
+        let dot = px * dx + py * dy;
+        let cross = py * dx - px * dy;
+        let cross_squared = cross * cross;
+        let before = dot.simd_le(0.0);
+        let beyond = dot.simd_ge(d_squared);
+        let lane_squared = before.select(
+            px * px + py * py,
+            beyond.select(qx * qx + qy * qy, cross_squared / d_squared),
+        );
+        let in_range = d_squared.is_finite()
+            & d_squared.simd_ge(f64::MIN_POSITIVE)
+            & (before
+                | beyond
+                | (cross_squared.is_finite() & cross_squared.simd_ge(f64::MIN_POSITIVE)))
+            & lane_squared.is_finite()
+            & lane_squared.simd_ge(f64::MIN_POSITIVE / f64::EPSILON);
+        *squared = squared.min(in_range.select(lane_squared, S::f64s::splat(simd, f64::INFINITY)));
+        if !in_range.all_true() {
+            let lanes = S::f64s::LEN;
+            let mut out_of_range = !in_range.to_bitmask() & (u64::MAX >> (64 - lanes));
+            while out_of_range != 0 {
+                let i = out_of_range.trailing_zeros() as usize;
+                nearest.add_out_of_range(point, chunk[i], chunk[i + 1]);
+                out_of_range &= out_of_range - 1;
+            }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::{UNROLL, min_segment_distance};
+        use crate::{Coord, GeoNum, LineString, wkt};
+        use fearless_simd::{Level, dispatch};
+        use hegel::TestCase;
+        use hegel::generators::{self as gs, Generator};
+
+        /// The fallback level and every SIMD level that the CPU supports, so that each lane
+        /// width runs.
+        fn levels() -> Vec<Level> {
+            let level = Level::new();
+            #[allow(unused_mut)]
+            let mut levels = vec![Level::fallback(), level];
+            #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+            {
+                levels.extend(level.as_sse2().map(Level::Sse2));
+                levels.extend(level.as_sse4_2().map(Level::Sse4_2));
+                levels.extend(level.as_avx2().map(Level::Avx2));
+            }
+            levels
+        }
+
+        fn coords<G: Generator<f64>>(coordinate: impl Fn() -> G) -> impl Generator<Coord<f64>> {
+            gs::tuples!(coordinate(), coordinate()).map(|(x, y)| Coord { x, y })
+        }
+
+        fn assert_same_as_scalar<G: Generator<f64>>(tc: &TestCase, coordinate: impl Fn() -> G) {
+            let point = tc.draw(coords(&coordinate).print_as_debug());
+            let coords = tc.draw(gs::vecs(coords(&coordinate)).max_size(40).print_as_debug());
+            let scalar = super::super::min_segment_distance(point, &coords);
+            for level in levels() {
+                let simd = dispatch!(level, simd => min_segment_distance::<_, UNROLL>(simd, point, &coords));
+                assert_eq!(
+                    simd.to_bits(),
+                    scalar.to_bits(),
+                    "{level:?}: {simd} differs from {scalar}"
+                );
+            }
+        }
+
+        #[test]
+        fn geo_num_routes_f64_only() {
+            let line = wkt!(LINESTRING(0.0 0.0,10.0 0.0,10.0 10.0,0.0 10.0,0.0 20.0));
+            let point = wkt!(POINT(5.0 3.0)).0;
+            let distance = <f64 as GeoNum>::simd_min_segment_distance(point, &line.0);
+            assert_eq!(distance, Some(3.0));
+            let line: LineString<f32> = wkt!(LINESTRING(0.0 0.0,10.0 0.0));
+            let point = wkt!(POINT(5.0 3.0)).0;
+            assert_eq!(
+                <f32 as GeoNum>::simd_min_segment_distance(point, &line.0),
+                None
+            );
+        }
+
+        #[hegel::test(test_cases = 2000)]
+        fn same_as_scalar(tc: TestCase) {
+            assert_same_as_scalar(&tc, gs::floats::<f64>);
+        }
+
+        // Most segments are in range.
+        #[hegel::test(test_cases = 2000)]
+        fn same_as_scalar_on_finite_coordinates(tc: TestCase) {
+            assert_same_as_scalar(&tc, || gs::floats::<f64>().min_value(-1e3).max_value(1e3));
+        }
+    }
 }
 
 #[cfg(test)]

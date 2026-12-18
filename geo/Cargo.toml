@@ -20,6 +20,7 @@ proj-network = ["proj", "proj/network"]
 serde = ["dep:serde", "geo-types/serde"]
 multithreading = ["i_overlay/allow_multithreading", "geo-types/multithreading"]
 spade = ["dep:spade", "geo-types/spade_2"]
+simd = ["dep:fearless_simd"]
 
 # Deprecated feature flags with "use-" prefix from the days before `dep:`
 use-proj = ["proj"]
@@ -44,9 +45,11 @@ i_overlay = { version = "9.2.0", default-features = false }
 sif-itree = "0.4.0"
 rand = { version = "0.10.0", default-features = false, features = [ "alloc" ] }
 rand_pcg = "0.10.1"
+fearless_simd = { version = "1.3", optional = true }
 
 [dev-dependencies]
 approx = ">= 0.4.0, < 0.6.0"
+fearless_simd = { version = "1.3", features = ["force_support_fallback"] }
 geo-test-fixtures = { path = "../geo-test-fixtures" }
 hegeltest = "0.54"
 jts-test-runner = { path = "../jts-test-runner" }

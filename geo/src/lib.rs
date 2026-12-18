@@ -411,16 +411,24 @@ pub trait GeoNum: CoordNum + Send + Sync {
     ///
     /// See [f64::total_cmp](https://doc.rust-lang.org/src/core/num/f64.rs.html#1432) for details.
     fn total_cmp(&self, other: &Self) -> Ordering;
+
+    /// The distance from `point` to the nearest segment of `coords`, from a SIMD kernel. `None`
+    /// if the type has no SIMD kernel.
+    #[doc(hidden)]
+    fn simd_min_segment_distance(_point: Coord<Self>, _coords: &[Coord<Self>]) -> Option<Self> {
+        None
+    }
 }
 
 macro_rules! impl_geo_num_for_float {
-    ($t: ident) => {
+    ($t: ident $(, $item: item)*) => {
         impl GeoNum for $t {
             type Ker = RobustKernel;
             #[inline]
             fn total_cmp(&self, other: &Self) -> Ordering {
                 self.total_cmp(other)
             }
+            $($item)*
         }
     };
 }
@@ -438,7 +446,13 @@ macro_rules! impl_geo_num_for_int {
 
 // This is the list of primitives that we support.
 impl_geo_num_for_float!(f32);
-impl_geo_num_for_float!(f64);
+impl_geo_num_for_float!(
+    f64,
+    #[cfg(feature = "simd")]
+    fn simd_min_segment_distance(point: Coord<f64>, coords: &[Coord<f64>]) -> Option<f64> {
+        Some(algorithm::line_measures::metric_spaces::min_segment_distance_f64(point, coords))
+    }
+);
 impl_geo_num_for_int!(i16);
 impl_geo_num_for_int!(i32);
 impl_geo_num_for_int!(i64);

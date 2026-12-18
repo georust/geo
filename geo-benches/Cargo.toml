@@ -7,6 +7,8 @@ publish = false
 [features]
 # If you want to bench against the `geo-booleanop` crate as a comparison, enable this feature.
 bench-foreign-booleanop = []
+# Benchmark the SIMD kernels of `geo`.
+simd = ["geo/simd"]
 
 [dependencies]
 anyhow = "1.0.57"

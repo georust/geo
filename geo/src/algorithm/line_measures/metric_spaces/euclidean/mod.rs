@@ -4,6 +4,8 @@ mod distance;
 #[cfg(test)]
 mod distance_fast_tests;
 mod segments_distance;
+#[cfg(feature = "simd")]
+pub(crate) use segments_distance::simd::min_segment_distance_f64;
 
 use super::super::{Distance, InterpolatePoint};
 use crate::line_measures::densify::densify_between;

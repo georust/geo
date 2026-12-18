@@ -1,4 +1,4 @@
-use super::segments_distance::min_segment_distance;
+use super::segments_distance::{min_segment_distance, min_segment_distance_dispatch};
 use super::{Distance, Euclidean};
 use crate::Centroid;
 use crate::HasDimensions;
@@ -119,7 +119,7 @@ impl<F: GeoFloat> Distance<F, &Point<F>, &Polygon<F>> for Euclidean {
         // fewer than two coordinates has no segments.
         std::iter::once(polygon.exterior())
             .chain(polygon.interiors())
-            .map(|ring| min_segment_distance(point.0, &ring.0))
+            .map(|ring| min_segment_distance_dispatch(point.0, &ring.0))
             .fold(Bounded::max_value(), |accum: F, distance| {
                 accum.min(distance)
             })

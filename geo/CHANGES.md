@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add the `simd` feature. With it, `Euclidean` distance between a `Point` and a `Polygon` with `f64` coordinates uses SIMD instructions, and gives the same result. It is about twofold faster on an x86 CPU with SSE4.2 and no AVX2, and no faster on Apple M2.
+
 - Speed up `Euclidean` distance between a `Point` and a `Polygon` about threefold: take the nearest segment of each ring with the kernel of the `Point`–`LineString` distance. An empty interior ring no longer makes the distance 0.
 
 - Speed up `Euclidean` distance between a `Point` and a `LineString` about twofold: compare squared distances to the segments and take one square root.
