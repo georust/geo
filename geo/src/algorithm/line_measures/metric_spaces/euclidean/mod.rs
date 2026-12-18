@@ -3,6 +3,7 @@ mod destination;
 mod distance;
 #[cfg(test)]
 mod distance_fast_tests;
+mod segments_distance;
 
 use super::super::{Distance, InterpolatePoint};
 use crate::line_measures::densify::densify_between;

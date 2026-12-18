@@ -1,6 +1,6 @@
 use criterion::{criterion_group, criterion_main};
-use geo::algorithm::{ConvexHull, Distance, Euclidean};
-use geo::{LineString, Polygon, polygon};
+use geo::algorithm::{BoundingRect, ConvexHull, Distance, Euclidean};
+use geo::{LineString, Point, Polygon, polygon};
 
 fn criterion_benchmark(c: &mut criterion::Criterion) {
     c.bench_function("Polygon Euclidean distance RTree f64", |bencher| {
@@ -136,6 +136,29 @@ fn criterion_benchmark(c: &mut criterion::Criterion) {
             });
         },
     );
+    c.bench_function("Point LineString Euclidean distance f64", |bencher| {
+        let ls = geo_test_fixtures::norway_main::<f64>();
+        let points = grid_points(&ls);
+        bencher.iter(|| {
+            for point in &points {
+                criterion::black_box(Euclidean.distance(point, &ls));
+            }
+        });
+    });
+}
+
+/// 100 points on a 10 by 10 grid over the bounding rectangle of `ls`.
+fn grid_points(ls: &LineString<f64>) -> Vec<Point<f64>> {
+    let rect = ls.bounding_rect().unwrap();
+    (0..10)
+        .flat_map(|i| (0..10).map(move |j| (i, j)))
+        .map(|(i, j)| {
+            Point::new(
+                rect.min().x + rect.width() * f64::from(i) / 9.0,
+                rect.min().y + rect.height() * f64::from(j) / 9.0,
+            )
+        })
+        .collect()
 }
 
 criterion_group!(benches, criterion_benchmark);

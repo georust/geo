@@ -1,3 +1,4 @@
+use super::segments_distance::min_segment_distance;
 use super::{Distance, Euclidean};
 use crate::Centroid;
 use crate::HasDimensions;
@@ -98,7 +99,13 @@ impl<F: CoordFloat> Distance<F, &Point<F>, &LineString<F>> for Euclidean {
         if let [coord] = destination.0.as_slice() {
             return self.distance(origin.0, *coord);
         }
-        geo_types::private_utils::point_line_string_euclidean_distance(*origin, destination)
+        // No need to continue if the point is on the LineString, or it's empty
+        if destination.0.is_empty()
+            || geo_types::private_utils::line_string_contains_point(destination, *origin)
+        {
+            return F::zero();
+        }
+        min_segment_distance(origin.0, &destination.0)
     }
 }
 

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Speed up `Euclidean` distance between a `Point` and a `LineString` about twofold: compare squared distances to the segments and take one square root.
+
 - Speed up `HausdorffDistance` about fivefold: compare squared distances and take one square root.
 
 - Speed up `FrechetDistance` about twofold: keep the dependency between neighbouring cells in a register.
