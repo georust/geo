@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The `rstar` distance from a `Point` to a `LineString` no longer returns 0 for a point a few ulps off the line, and returns the distance to the coordinate for a `LineString` with one coordinate in place of 0 or the largest finite value.
+
 - Speed up bounding rectangle computation about fivefold by splitting the comparisons across independent accumulators.
 
 ## 0.7.21 - 2026-11-24

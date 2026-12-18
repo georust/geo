@@ -170,13 +170,15 @@ pub fn point_line_string_euclidean_distance<T>(p: Point<T>, l: &LineString<T>) -
 where
     T: CoordFloat,
 {
-    // No need to continue if the point is on the LineString, or it's empty
-    if line_string_contains_point(l, p) || l.0.is_empty() {
-        return T::zero();
+    match l.0.as_slice() {
+        [] => T::zero(),
+        // A LineString with one coord has no segments.
+        [coord] => line_euclidean_length(Line::new(p.0, *coord)),
+        _ => l
+            .lines()
+            .map(|line| line_segment_distance(p.0, line.start, line.end))
+            .fold(T::max_value(), |accum, val| accum.min(val)),
     }
-    l.lines()
-        .map(|line| line_segment_distance(p.0, line.start, line.end))
-        .fold(T::max_value(), |accum, val| accum.min(val))
 }
 
 pub fn point_line_euclidean_distance<C, T>(p: C, l: Line<T>) -> T
@@ -262,6 +264,39 @@ where
 mod test {
     use super::*;
     use approx::assert_relative_eq;
+
+    // The point is two ulps of 0.5 from the line, and not on it.
+    #[test]
+    fn point_line_string_distance_near_a_segment() {
+        let ls = crate::wkt!(LINESTRING(0. 0.,1. 1.));
+        let p = crate::wkt!(POINT(0.5000000000000002 0.5));
+        assert_relative_eq!(
+            point_line_string_euclidean_distance(p, &ls),
+            1.570092458683775e-16,
+            epsilon = 0.0,
+            max_relative = 1e-15
+        );
+    }
+
+    #[test]
+    fn point_line_string_distance_on_a_segment() {
+        let ls = crate::wkt!(LINESTRING(0. 0.,4. 2.,8. 0.));
+        let p = crate::wkt!(POINT(6. 1.));
+        assert_eq!(point_line_string_euclidean_distance(p, &ls), 0.0);
+    }
+
+    #[test]
+    fn point_line_string_distance_to_one_coordinate() {
+        let ls = crate::wkt!(LINESTRING(1. 1.));
+        assert_eq!(
+            point_line_string_euclidean_distance(crate::wkt!(POINT(4. 5.)), &ls),
+            5.0
+        );
+        assert_eq!(
+            point_line_string_euclidean_distance(crate::wkt!(POINT(1. 1.)), &ls),
+            0.0
+        );
+    }
 
     // https://github.com/georust/geo/issues/1610
     #[test]
