@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- DOCS: Explain x-monotone polygon subdivision and show how to convert the pieces back to polygons with `MonoPoly::into_polygon`.
+  - <https://github.com/georust/geo/issues/1172>
 - FIX: `ChamberlainDuquetteArea` now subtracts the area of a polygon's holes whatever their winding order. Previously, a hole wound opposite to the exterior was added.
   - <https://github.com/georust/geo/issues/1657>
 - FIX: `triangle_winding_order` uses the robust orientation predicate, so it agrees with `Winding::winding_order`. It used to return `Some(Clockwise)` for some degenerate triangles, such as one with two identical vertices, and could get the winding of a nearly collinear triangle wrong.

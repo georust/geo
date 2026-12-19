@@ -1,3 +1,20 @@
+//!
+//! A polygon is *x-monotone* if every vertical line intersects it in a single
+//! point, a single line segment, or the empty set. For example, a vertical line
+//! through the two arms of a C-shaped polygon crosses two separate intervals,
+//! so the polygon needs to be split into x-monotone pieces.
+//!
+//! [`monotone_subdivision`] sweeps a vertical line from left to right. At each
+//! vertex, it extends the upper and lower boundary chains of the pieces under
+//! construction. Where an interval splits or merges, the sweep adds diagonals
+//! so that each piece stays x-monotone. The resulting [`MonoPoly`] pieces cover
+//! the original polygon and have disjoint interiors, though they may share edges.
+//!
+//! See [David Mount's lecture notes] for the sweep algorithm. For point queries
+//! across all the pieces, use [`MonotonicPolygons`].
+//!
+//! [David Mount's lecture notes]: https://www.cs.umd.edu/class/spring2020/cmsc754/Lects/lect05-triangulate.pdf
+
 mod mono_poly;
 use crate::{Coord, GeoNum, Intersects, MultiPolygon, Polygon};
 pub use mono_poly::MonoPoly;
@@ -12,21 +29,16 @@ pub(crate) use sweep::SimpleSweep;
 mod builder;
 pub use builder::monotone_subdivision;
 
-/// A multi-polygon represented as a collection of (disjoint) monotone polygons.
+/// A collection of x-monotone pieces produced by [`monotone_subdivision`].
 ///
-/// This structure is optimized for point-in-polygon queries, and is typically
-/// much faster than the equivalent method on `Polygon`.  This is because a
-/// single monotone polygon can be tested for intersection with a point in
-/// `O(log n)` time, where `n` is the number of vertices in the polygon.  In
-/// contrast, the equivalent method on `Polygon` is `O(n)`.  Typically, a
-/// polygon can be sub-divided into a small number of monotone polygons, thus
-/// providing a significant speed-up.
+/// A point query on one [`MonoPoly`] takes `O(log n)` time for `n` vertices.
+/// The collection checks pieces sequentially and stops at the first match.
+/// A point outside the collection therefore requires checking every piece.
 ///
 /// # Example
 ///
-/// Construct a `MonotonicPolygons` from a `Polygon`, or a `MultiPolygon` using
-/// `MontonicPolygons::from`, and query point intersection via the
-/// `Intersects<Coord>` trait.
+/// Use [`MonotonicPolygons::from`] with a [`Polygon`] or [`MultiPolygon`], then
+/// query the collection with [`Intersects::intersects`].
 ///
 /// ```rust
 /// use geo::prelude::*;
