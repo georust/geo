@@ -1,12 +1,3 @@
-//! Polygon monotone subdivision algorithm
-//!
-//! This implementation is based on these awesome [lecture notes] by David
-//! Mount.  The broad idea is to run a left-right planar sweep on the segments
-//! of the polygon and try to iteratively extend parallel monotone chains.
-//!
-//! [lecture notes]:
-//! //www.cs.umd.edu/class/spring2020/cmsc754/Lects/lect05-triangulate.pdf
-
 use super::{MonoPoly, SimpleSweep};
 use crate::{
     old_sweep::{EventType, LineOrPoint, SweepPoint},
@@ -14,14 +5,43 @@ use crate::{
 };
 use std::{cell::Cell, mem::replace};
 
-/// Construct a monotone subdivision (along the X-axis) of an iterator of polygons.
+/// Splits polygons into x-monotone pieces with disjoint interiors.
 ///
-/// Returns the set of monotone polygons that make up the subdivision.  The
-/// input polygon(s) must be a valid `MultiPolygon` (see the validity section in
-/// [`MultiPolygon`]).  In particular, each polygon must be simple, not
-/// self-intersect, and contain only finite coordinates;  further, the polygons
-/// must have distinct interiors, and their boundaries may only intersect at
-/// finite points.
+/// The input polygons must together form a valid [`MultiPolygon`]. Coordinates
+/// must be finite and rings must be simple. Polygon interiors must be disjoint,
+/// and their boundaries may meet only at finitely many points.
+///
+/// The sweep processes interior rings along with exterior rings. The pieces
+/// follow the boundaries of holes, leaving their interiors uncovered. Each
+/// [`MonoPoly`] can be converted to a hole-free [`Polygon`] with
+/// [`MonoPoly::into_polygon`]. For point queries on the whole subdivision, see
+/// [`MonotonicPolygons`].
+///
+/// # Example
+///
+/// A vertical line at `x = 4` crosses this polygon in two separate intervals.
+/// Subdivision separates the arms while preserving the total area.
+///
+/// ```
+/// use geo::{Area, monotone_subdivision, polygon};
+///
+/// let polygon = polygon![
+///     (x: 0., y: 0.),
+///     (x: 5., y: 5.),
+///     (x: 3., y: 0.),
+///     (x: 5., y: -5.),
+///     (x: 0., y: 0.),
+/// ];
+/// let original_area = polygon.unsigned_area();
+/// let pieces = monotone_subdivision([polygon]);
+/// assert!(pieces.len() > 1);
+///
+/// let total_area: f64 = pieces
+///     .into_iter()
+///     .map(|piece| piece.into_polygon().unsigned_area())
+///     .sum();
+/// assert_eq!(total_area, original_area);
+/// ```
 pub fn monotone_subdivision<T: GeoNum, I: IntoIterator<Item = Polygon<T>>>(
     iter: I,
 ) -> Vec<MonoPoly<T>> {
