@@ -217,22 +217,69 @@ where
 /// special cased algorithm for finding the winding of a triangle
 pub fn triangle_winding_order<T: GeoFloat>(tri: &Triangle<T>) -> Option<WindingOrder> {
     let [a, b, c] = tri.to_array();
-    let ab = b - a;
-    let ac = c - a;
-
-    let cross_prod = ab.x * ac.y - ab.y * ac.x;
-
-    match cross_prod.total_cmp(&T::zero()) {
-        std::cmp::Ordering::Less => Some(WindingOrder::Clockwise),
-        std::cmp::Ordering::Equal => None,
-        std::cmp::Ordering::Greater => Some(WindingOrder::CounterClockwise),
+    match T::Ker::orient2d(a, b, c) {
+        Orientation::CounterClockwise => Some(WindingOrder::CounterClockwise),
+        Orientation::Clockwise => Some(WindingOrder::Clockwise),
+        Orientation::Collinear => None,
     }
 }
 
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::Point;
+    use crate::{Point, coord};
+
+    #[test]
+    fn triangle_winding_degenerate() {
+        // Two distinct vertices: the cross product is -0.0 for the first triangle.
+        for y in [-1.0f64, 1.0] {
+            let tri = Triangle::new(
+                coord! { x: 0.0, y: 0.0 },
+                coord! { x: 0.0, y: 0.0 },
+                coord! { x: 0.0, y: y },
+            );
+            assert_eq!(triangle_winding_order(&tri), None);
+            assert_eq!(tri.to_polygon().exterior().winding_order(), None);
+        }
+
+        // Three collinear vertices.
+        let tri = Triangle::new(
+            coord! { x: 0.0, y: 0.0 },
+            coord! { x: 1.0, y: -1.0 },
+            coord! { x: 2.0, y: -2.0 },
+        );
+        assert_eq!(triangle_winding_order(&tri), None);
+
+        let ccw = Triangle::new(
+            coord! { x: 0.0, y: 0.0 },
+            coord! { x: 1.0, y: 0.0 },
+            coord! { x: 0.0, y: 1.0 },
+        );
+        assert_eq!(
+            triangle_winding_order(&ccw),
+            Some(WindingOrder::CounterClockwise)
+        );
+        let cw = Triangle::unchecked_winding(ccw.v1(), ccw.v3(), ccw.v2());
+        assert_eq!(triangle_winding_order(&cw), Some(WindingOrder::Clockwise));
+    }
+
+    #[test]
+    fn triangle_winding_near_collinear() {
+        // A naive f64 cross product rounds this to a small negative number.
+        let tri = Triangle::unchecked_winding(
+            coord! { x: 0.5000000000000047, y: 0.5000000000000053 },
+            coord! { x: 12.0, y: 12.0 },
+            coord! { x: 24.0, y: 24.0 },
+        );
+        assert_eq!(
+            triangle_winding_order(&tri),
+            Some(WindingOrder::CounterClockwise)
+        );
+        assert_eq!(
+            triangle_winding_order(&tri),
+            tri.to_polygon().exterior().winding_order()
+        );
+    }
 
     #[test]
     fn robust_winding_float() {

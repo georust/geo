@@ -7,6 +7,8 @@
 - Implement `Display` for `IntersectionMatrix`, so `to_string()` returns its DE-9IM string, such as `"1020F1102"`.
 - With the `serde` feature, `IntersectionMatrix` serializes and deserializes as a nine-character DE-9IM string.
   - <https://github.com/georust/geo/issues/1669>
+- FIX: `triangle_winding_order` uses the robust orientation predicate, so it agrees with `Winding::winding_order`. It used to return `Some(Clockwise)` for some degenerate triangles, such as one with two identical vertices, and could get the winding of a nearly collinear triangle wrong.
+  - <https://github.com/georust/geo/issues/1608>
 
 ## 0.34.0 - 2026-11.24
 
