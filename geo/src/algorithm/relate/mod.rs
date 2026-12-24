@@ -117,4 +117,13 @@ mod tests {
     fn run_jts_relate_tests() {
         jts_test_runner::assert_jts_tests_succeed("*Relate*.xml");
     }
+
+    #[test]
+    fn negative_zero_is_the_same_node_as_zero() {
+        // https://github.com/georust/geo/issues/1663
+        use crate::{Polygon, Relate, wkt};
+        let a: Polygon = wkt!(POLYGON((0.0 0.0,10.0 0.0,10.0 10.0,0.0 10.0,0.0 0.0)));
+        let b: Polygon = wkt!(POLYGON((-0.0 0.0,-0.0 10.0,-10.0 10.0,-10.0 0.0,-0.0 0.0)));
+        assert!(a.relate(&b).matches("FF2F11212").unwrap());
+    }
 }

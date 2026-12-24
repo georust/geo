@@ -228,7 +228,7 @@ where
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::{MultiPoint, Relate, coord, point};
+    use crate::{MultiPoint, Relate, coord, point, wkt};
 
     #[test]
     /**
@@ -276,5 +276,13 @@ mod test {
 
         // partially overlapping multipoints do not contain each other
         assert!(!mp_abc.contains(&mp_bcd));
+    }
+
+    #[test]
+    fn multipoint_contains_multipoint_with_negative_zero() {
+        // https://github.com/georust/geo/issues/1663
+        let mp: MultiPoint = wkt!(MULTIPOINT(0.0 0.0,0.0 1.0));
+        let negative_zero: MultiPoint = wkt!(MULTIPOINT(-0.0 0.0));
+        assert!(mp.contains(&negative_zero));
     }
 }
