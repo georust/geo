@@ -2,18 +2,21 @@ pub(crate) mod i_overlay_integration;
 #[cfg(test)]
 mod tests;
 
-use i_overlay_integration::BoolOpsCoord;
 pub use i_overlay_integration::BoolOpsNum;
-use i_overlay_integration::convert::{multi_polygon_from_shapes, ring_to_shape_path};
+use i_overlay_integration::{
+    BoolOpsCoord, BoolOpsFlatten, BoolOpsMultiLineString, BoolOpsMultiPolygon, BoolOpsPolygon,
+    multi_line_string_from_paths, multi_polygon_from_shapes,
+};
 
-use crate::geometry::{LineString, MultiLineString, MultiPolygon, Polygon};
+use crate::geometry::{MultiLineString, MultiPolygon, Polygon};
 use crate::winding_order::{Winding, WindingOrder};
 
 pub use i_overlay::core::fill_rule::FillRule;
 use i_overlay::core::overlay_rule::OverlayRule;
 use i_overlay::float::clip::FloatClip;
-use i_overlay::float::overlay::FloatOverlay;
-use i_overlay::float::overlay::OverlayOptions;
+use i_overlay::float::overlay::{FloatOverlay, OverlayOptions};
+use i_overlay::float::relate::FloatRelate;
+use i_overlay::i_shape::source::float::resource::ShapeResource;
 use i_overlay::string::clip::ClipRule;
 
 /// Boolean Operations on geometry.
@@ -44,14 +47,14 @@ use i_overlay::string::clip::ClipRule;
 pub trait BooleanOps {
     type Scalar: BoolOpsNum;
 
-    /// The exterior and interior rings of the geometry.
-    ///
-    /// It doesn't particularly matter which order they are in, as the topology algorithm counts crossings
-    /// to determine the interior and exterior of the polygon.
-    ///
-    /// It is required that the rings are from valid geometries, that the rings not overlap.
-    /// In the case of a MultiPolygon, this requires that none of its polygon's interiors may overlap.
-    fn rings(&self) -> impl Iterator<Item = &LineString<Self::Scalar>>;
+    /// TODO
+    type ShapeResource<'a>: ShapeResource<BoolOpsCoord<Self::Scalar>> + From<&'a Self>
+    where
+        Self::Scalar: 'a,
+        Self: 'a;
+
+    /// TODO: Why isn't this an `impl<T> Winding for Polygon<T>`?
+    fn winding_order(&self) -> Option<WindingOrder>;
 
     /// Performs a boolean operation between shapes using the default [`FillRule::EvenOdd`] fill rule.
     ///
@@ -88,17 +91,15 @@ pub trait BooleanOps {
     /// let result = polygon1.boolean_op_with_fill_rule(&polygon2, OpType::Union, FillRule::NonZero);
     /// assert_eq!(result.0.len(), 1);
     /// ```
-    fn boolean_op_with_fill_rule(
+    fn boolean_op_with_fill_rule<B: BooleanOps<Scalar = Self::Scalar>>(
         &self,
-        other: &impl BooleanOps<Scalar = Self::Scalar>,
+        other: &B,
         op: OpType,
         fill_rule: FillRule,
     ) -> MultiPolygon<Self::Scalar> {
-        let subject = self.rings().map(ring_to_shape_path).collect::<Vec<_>>();
-        let clip = other.rings().map(ring_to_shape_path).collect::<Vec<_>>();
         let shapes = FloatOverlay::with_subj_and_clip_custom(
-            &subject,
-            &clip,
+            &Self::ShapeResource::from(self),
+            &B::ShapeResource::from(other),
             OverlayOptions::ogc(),
             Default::default(),
         )
@@ -184,27 +185,33 @@ pub trait BooleanOps {
 
     /// Clip a 1-D geometry with self.
     ///
-    /// Returns the portion of `ls` that lies within `self` (known as the set-theoeretic
-    /// intersection) if `invert` is false, and the difference (`ls - self`) otherwise.
+    /// Returns the portion of `multi_line_string` that lies within `self` (known as the set-theoretic
+    /// intersection) if `invert` is false, and the difference (`multi_line_string - self`) otherwise.
     fn clip_with_fill_rule(
         &self,
         multi_line_string: &MultiLineString<Self::Scalar>,
         invert: bool,
         fill_rule: FillRule,
     ) -> MultiLineString<Self::Scalar> {
-        let subject: Vec<Vec<_>> = multi_line_string
-            .iter()
-            .map(|line_string| line_string.coords().map(|c| BoolOpsCoord(*c)).collect())
-            .collect();
+        let subject = BoolOpsMultiLineString(multi_line_string);
 
-        let clip = self.rings().map(ring_to_shape_path).collect::<Vec<_>>();
+        let clip = Self::ShapeResource::from(self);
 
         let clip_rule = ClipRule {
             invert,
             boundary_included: true,
         };
+
         let paths = subject.clip_by(&clip, fill_rule, clip_rule);
-        i_overlay_integration::convert::multi_line_string_from_paths(paths)
+
+        multi_line_string_from_paths(paths)
+    }
+
+    /// TODO
+    fn boolean_intersects<B: BooleanOps<Scalar = Self::Scalar>>(&self, other: &B) -> bool {
+        let this = Self::ShapeResource::from(self);
+        let other = &B::ShapeResource::from(other);
+        this.intersects(other)
     }
 }
 
@@ -214,6 +221,17 @@ pub enum OpType {
     Union,
     Difference,
     Xor,
+}
+
+impl From<OpType> for OverlayRule {
+    fn from(op: OpType) -> Self {
+        match op {
+            OpType::Intersection => Self::Intersect,
+            OpType::Union => Self::Union,
+            OpType::Difference => Self::Difference,
+            OpType::Xor => Self::Xor,
+        }
+    }
 }
 
 /// Efficient [union](BooleanOps::union) of many adjacent / overlapping geometries
@@ -260,18 +278,15 @@ pub fn unary_union<'a, B: BooleanOps + 'a>(
     boppables: impl IntoIterator<Item = &'a B>,
 ) -> MultiPolygon<B::Scalar> {
     let mut winding_order: Option<WindingOrder> = None;
+
     let subject = boppables
         .into_iter()
-        .flat_map(|boppable| {
-            let rings = boppable.rings();
-            rings
-                .map(|ring| {
-                    if winding_order.is_none() {
-                        winding_order = ring.winding_order();
-                    }
-                    ring_to_shape_path(ring)
-                })
-                .collect::<Vec<_>>()
+        .map(|boppable| {
+            if winding_order.is_none() {
+                winding_order = boppable.winding_order();
+            }
+
+            B::ShapeResource::from(boppable)
         })
         .collect::<Vec<_>>();
 
@@ -281,24 +296,39 @@ pub fn unary_union<'a, B: BooleanOps + 'a>(
         FillRule::Negative
     };
 
-    let shapes =
-        FloatOverlay::with_subj_custom(&subject, OverlayOptions::ogc(), Default::default())
-            .overlay(OverlayRule::Subject, fill_rule);
+    let shapes = FloatOverlay::with_subj_custom(
+        &BoolOpsFlatten(&subject),
+        OverlayOptions::ogc(),
+        Default::default(),
+    )
+    .overlay(OverlayRule::Subject, fill_rule);
     multi_polygon_from_shapes(shapes)
 }
 
 impl<T: BoolOpsNum> BooleanOps for Polygon<T> {
     type Scalar = T;
 
-    fn rings(&self) -> impl Iterator<Item = &LineString<Self::Scalar>> {
-        std::iter::once(self.exterior()).chain(self.interiors())
+    type ShapeResource<'a>
+        = BoolOpsPolygon<'a, T>
+    where
+        T: 'a;
+
+    fn winding_order(&self) -> Option<WindingOrder> {
+        self.exterior().winding_order()
     }
 }
 
 impl<T: BoolOpsNum> BooleanOps for MultiPolygon<T> {
     type Scalar = T;
 
-    fn rings(&self) -> impl Iterator<Item = &LineString<Self::Scalar>> {
-        self.iter().flat_map(BooleanOps::rings)
+    type ShapeResource<'a>
+        = BoolOpsMultiPolygon<'a, T>
+    where
+        T: 'a;
+
+    fn winding_order(&self) -> Option<WindingOrder> {
+        self.0
+            .first()
+            .and_then(|polygon| polygon.exterior().winding_order())
     }
 }

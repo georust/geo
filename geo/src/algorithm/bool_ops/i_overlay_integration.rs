@@ -1,8 +1,10 @@
 use crate::GeoFloat;
-use crate::geometry::Coord;
+use crate::geometry::{Coord, LineString, MultiLineString, MultiPolygon, Polygon};
 use i_overlay::i_float::float::compatible::FloatPointCompatible;
 use i_overlay::i_float::float::number::FloatNumber;
+use i_overlay::i_shape::source::float::resource::ShapeResource;
 use num_traits::FromPrimitive;
+use std::slice;
 
 /// A geometry coordinate scalar suitable for performing geometric boolean operations.
 pub trait BoolOpsNum: GeoFloat + FloatNumber + FromPrimitive {}
@@ -11,7 +13,27 @@ impl<T: GeoFloat + FloatNumber + FromPrimitive> BoolOpsNum for T {}
 /// New type for `Coord` that implements `FloatPointCompatible` for `BoolOpsNum` to
 /// circumvent orphan rule, since Coord is defined in geo_types.
 #[derive(Copy, Clone, Debug)]
-pub struct BoolOpsCoord<T: BoolOpsNum>(pub(crate) Coord<T>);
+#[repr(transparent)]
+pub struct BoolOpsCoord<T: BoolOpsNum>(pub Coord<T>);
+
+impl<T: BoolOpsNum> BoolOpsCoord<T> {
+    pub fn cast(coords: &[Coord<T>]) -> &[Self] {
+        // SAFETY: TODO
+        unsafe { &*(coords as *const [Coord<T>] as *const [Self]) }
+    }
+}
+
+impl<T: BoolOpsNum> From<Coord<T>> for BoolOpsCoord<T> {
+    fn from(value: Coord<T>) -> Self {
+        Self(value)
+    }
+}
+
+impl<T: BoolOpsNum> From<BoolOpsCoord<T>> for Coord<T> {
+    fn from(value: BoolOpsCoord<T>) -> Self {
+        value.0
+    }
+}
 
 impl<T: BoolOpsNum> FloatPointCompatible for BoolOpsCoord<T> {
     type Scalar = T;
@@ -29,76 +51,255 @@ impl<T: BoolOpsNum> FloatPointCompatible for BoolOpsCoord<T> {
     }
 }
 
-pub(crate) mod convert {
-    use super::super::OpType;
-    use super::BoolOpsNum;
-    use crate::bool_ops::i_overlay_integration::BoolOpsCoord;
-    use crate::geometry::{LineString, MultiLineString, MultiPolygon, Polygon};
-    use geo_types::Coord;
-    use i_overlay::core::overlay_rule::OverlayRule;
+#[derive(Debug)]
+pub struct BoolOpsPolygon<'a, T: BoolOpsNum>(pub &'a Polygon<T>);
 
-    pub fn line_string_from_path<T: BoolOpsNum>(path: Vec<BoolOpsCoord<T>>) -> LineString<T> {
-        let coords = path.into_iter().map(|bops_coord| bops_coord.0).collect();
-        LineString(coords)
+impl<'a, T: BoolOpsNum> From<&'a Polygon<T>> for BoolOpsPolygon<'a, T> {
+    fn from(polygon: &'a Polygon<T>) -> Self {
+        Self(polygon)
     }
+}
 
-    pub fn multi_line_string_from_paths<T: BoolOpsNum>(
-        paths: Vec<Vec<BoolOpsCoord<T>>>,
-    ) -> MultiLineString<T> {
-        let line_strings = paths.into_iter().map(|p| line_string_from_path(p));
-        MultiLineString(line_strings.collect())
+impl<'a, T: BoolOpsNum> ShapeResource<BoolOpsCoord<T>> for BoolOpsPolygon<'a, T> {
+    type ResourceIter<'b>
+        = BoolOpsPolygonIter<'b, T>
+    where
+        Self: 'b;
+
+    fn iter_paths(&self) -> Self::ResourceIter<'_> {
+        BoolOpsPolygonIter::new(self.0)
     }
+}
 
-    pub fn polygon_from_shape<T: BoolOpsNum>(shape: Vec<Vec<BoolOpsCoord<T>>>) -> Polygon<T> {
-        let mut rings = shape.into_iter().map(|path| {
-            let mut line_string = line_string_from_path(path);
-            line_string.close();
-            line_string
-        });
-        let exterior = rings.next().unwrap_or(LineString::empty());
+#[derive(Debug)]
+pub struct BoolOpsMultiPolygon<'a, T: BoolOpsNum>(pub &'a MultiPolygon<T>);
 
-        Polygon::new(exterior, rings.collect())
+impl<'a, T: BoolOpsNum> From<&'a MultiPolygon<T>> for BoolOpsMultiPolygon<'a, T> {
+    fn from(multi_polygon: &'a MultiPolygon<T>) -> Self {
+        Self(multi_polygon)
     }
+}
 
-    pub fn multi_polygon_from_shapes<T: BoolOpsNum>(
-        shapes: Vec<Vec<Vec<BoolOpsCoord<T>>>>,
-    ) -> MultiPolygon<T> {
-        let polygons = shapes.into_iter().map(|s| polygon_from_shape(s));
-        MultiPolygon(polygons.collect())
+impl<'a, T: BoolOpsNum> ShapeResource<BoolOpsCoord<T>> for BoolOpsMultiPolygon<'a, T> {
+    type ResourceIter<'b>
+        = BoolOpsMultiPolygonIter<'b, T>
+    where
+        Self: 'b;
+
+    fn iter_paths(&self) -> Self::ResourceIter<'_> {
+        BoolOpsMultiPolygonIter::new(self.0)
     }
+}
 
-    pub fn ring_to_shape_path<T: BoolOpsNum>(line_string: &LineString<T>) -> Vec<BoolOpsCoord<T>> {
-        if line_string.0.is_empty() {
-            return vec![];
+#[derive(Debug)]
+pub struct BoolOpsMultiLineString<'a, T: BoolOpsNum>(pub &'a MultiLineString<T>);
+
+impl<'a, T: BoolOpsNum> ShapeResource<BoolOpsCoord<T>> for BoolOpsMultiLineString<'a, T> {
+    type ResourceIter<'b>
+        = BoolOpsMultiLineStringIter<'b, T>
+    where
+        Self: 'b;
+
+    fn iter_paths(&self) -> Self::ResourceIter<'_> {
+        BoolOpsMultiLineStringIter::new(self.0)
+    }
+}
+
+#[derive(Debug)]
+pub struct BoolOpsFlatten<'a, R>(pub &'a [R]);
+
+impl<'a, T: BoolOpsNum, R: ShapeResource<BoolOpsCoord<T>>> ShapeResource<BoolOpsCoord<T>>
+    for BoolOpsFlatten<'a, R>
+{
+    type ResourceIter<'b>
+        = BoolOpsFlattenIter<'b, T, R>
+    where
+        T: 'b,
+        Self: 'b;
+
+    fn iter_paths(&self) -> Self::ResourceIter<'_> {
+        BoolOpsFlattenIter::new(self.0)
+    }
+}
+
+#[derive(Debug)]
+pub enum BoolOpsPolygonIter<'a, T: BoolOpsNum> {
+    Exterior {
+        polygon: &'a Polygon<T>,
+    },
+    Interiors {
+        iter: slice::Iter<'a, LineString<T>>,
+    },
+}
+
+impl<'a, T: BoolOpsNum> BoolOpsPolygonIter<'a, T> {
+    fn new(polygon: &'a Polygon<T>) -> Self {
+        Self::Exterior { polygon }
+    }
+}
+
+impl<'a, T: BoolOpsNum> Default for BoolOpsPolygonIter<'a, T> {
+    fn default() -> Self {
+        Self::Interiors {
+            iter: Default::default(),
         }
-        // In geo, Polygon rings are explicitly closed LineStrings — their final coordinate is the same as their first coordinate,
-        // however in i_overlay, shape paths are implicitly closed, so we skip the last coordinate.
-        let coords = &line_string.0[..line_string.0.len() - 1];
-        coords.iter().copied().map(BoolOpsCoord).collect()
     }
+}
 
-    pub fn line_string_to_shape_path<T: BoolOpsNum>(
-        line_string: &LineString<T>,
-    ) -> Vec<BoolOpsCoord<T>> {
-        line_string.coords().copied().map(BoolOpsCoord).collect()
-    }
+impl<'a, T: BoolOpsNum + 'a> Iterator for BoolOpsPolygonIter<'a, T> {
+    type Item = &'a [BoolOpsCoord<T>];
 
-    impl From<OpType> for OverlayRule {
-        fn from(op: OpType) -> Self {
-            match op {
-                OpType::Intersection => OverlayRule::Intersect,
-                OpType::Union => OverlayRule::Union,
-                OpType::Difference => OverlayRule::Difference,
-                OpType::Xor => OverlayRule::Xor,
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            Self::Exterior { polygon } => {
+                let path = ring_as_path(polygon.exterior());
+
+                *self = Self::Interiors {
+                    iter: polygon.interiors().iter(),
+                };
+
+                Some(path)
+            }
+            Self::Interiors { iter } => {
+                let interior = iter.next()?;
+
+                Some(ring_as_path(interior))
             }
         }
     }
+}
 
-    impl<T: BoolOpsNum> From<Coord<T>> for BoolOpsCoord<T> {
-        fn from(value: Coord<T>) -> Self {
-            BoolOpsCoord(value)
+#[derive(Debug)]
+pub struct BoolOpsMultiPolygonIter<'a, T: BoolOpsNum> {
+    current: BoolOpsPolygonIter<'a, T>,
+    rest: slice::Iter<'a, Polygon<T>>,
+}
+
+impl<'a, T: BoolOpsNum> BoolOpsMultiPolygonIter<'a, T> {
+    fn new(multi_polygon: &'a MultiPolygon<T>) -> Self {
+        Self {
+            current: Default::default(),
+            rest: multi_polygon.0.iter(),
         }
     }
+}
+
+impl<'a, T: BoolOpsNum> Iterator for BoolOpsMultiPolygonIter<'a, T> {
+    type Item = &'a [BoolOpsCoord<T>];
+
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            match self.current.next() {
+                Some(path) => return Some(path),
+                None => {
+                    let next = self.rest.next()?;
+
+                    self.current = BoolOpsPolygonIter::new(next);
+                }
+            }
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct BoolOpsMultiLineStringIter<'a, T: BoolOpsNum> {
+    iter: slice::Iter<'a, LineString<T>>,
+}
+
+impl<'a, T: BoolOpsNum> BoolOpsMultiLineStringIter<'a, T> {
+    fn new(multi_line_string: &'a MultiLineString<T>) -> Self {
+        Self {
+            iter: multi_line_string.0.iter(),
+        }
+    }
+}
+
+impl<'a, T: BoolOpsNum> Iterator for BoolOpsMultiLineStringIter<'a, T> {
+    type Item = &'a [BoolOpsCoord<T>];
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let next = self.iter.next()?;
+
+        Some(BoolOpsCoord::cast(&next.0))
+    }
+}
+
+#[derive(Debug)]
+pub struct BoolOpsFlattenIter<'a, T: BoolOpsNum + 'a, R: ShapeResource<BoolOpsCoord<T>>> {
+    current: Option<R::ResourceIter<'a>>,
+    rest: slice::Iter<'a, R>,
+}
+
+impl<'a, T: BoolOpsNum, R: ShapeResource<BoolOpsCoord<T>>> BoolOpsFlattenIter<'a, T, R> {
+    fn new(shapes: &'a [R]) -> Self {
+        Self {
+            current: None,
+            rest: shapes.iter(),
+        }
+    }
+}
+
+impl<'a, T: BoolOpsNum, R: ShapeResource<BoolOpsCoord<T>>> Iterator
+    for BoolOpsFlattenIter<'a, T, R>
+{
+    type Item = &'a [BoolOpsCoord<T>];
+
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            if let Some(current) = &mut self.current
+                && let Some(path) = current.next()
+            {
+                return Some(path);
+            }
+
+            let next = self.rest.next()?;
+
+            self.current = Some(next.iter_paths());
+        }
+    }
+}
+
+fn ring_as_path<T: BoolOpsNum>(line_string: &LineString<T>) -> &[BoolOpsCoord<T>] {
+    let coords = &line_string.0;
+
+    if coords.is_empty() {
+        return &[];
+    }
+
+    // In `geo`, polygon rings are explicitly closed line strings — their last coordinate is the same as their first coordinate.
+    // However in `i_overlay`, shape paths are implicitly closed, so we skip the last coordinate.
+    let coords = &coords[..coords.len() - 1];
+
+    BoolOpsCoord::cast(coords)
+}
+
+pub fn multi_polygon_from_shapes<T: BoolOpsNum>(
+    shapes: Vec<Vec<Vec<BoolOpsCoord<T>>>>,
+) -> MultiPolygon<T> {
+    MultiPolygon(shapes.into_iter().map(polygon_from_shape).collect())
+}
+
+pub fn polygon_from_shape<T: BoolOpsNum>(shape: Vec<Vec<BoolOpsCoord<T>>>) -> Polygon<T> {
+    let mut rings = shape.into_iter().map(|path| {
+        let mut line_string = line_string_from_path(path);
+        line_string.close();
+        line_string
+    });
+
+    let exterior = rings.next().unwrap_or_else(LineString::empty);
+    let interiors = rings.collect();
+
+    Polygon::new(exterior, interiors)
+}
+
+pub fn multi_line_string_from_paths<T: BoolOpsNum>(
+    paths: Vec<Vec<BoolOpsCoord<T>>>,
+) -> MultiLineString<T> {
+    MultiLineString(paths.into_iter().map(line_string_from_path).collect())
+}
+
+pub fn line_string_from_path<T: BoolOpsNum>(path: Vec<BoolOpsCoord<T>>) -> LineString<T> {
+    LineString(path.into_iter().map(Into::into).collect())
 }
 
 #[cfg(test)]

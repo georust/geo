@@ -1,10 +1,7 @@
 //! Create a new geometry whose boundary is offset the specified distance from the input.
 
 use crate::algorithm::orient::{Direction, Orient};
-use crate::bool_ops::i_overlay_integration::{
-    BoolOpsCoord,
-    convert::{line_string_to_shape_path, multi_polygon_from_shapes, ring_to_shape_path},
-};
+use crate::bool_ops::i_overlay_integration::{BoolOpsCoord, multi_polygon_from_shapes};
 use crate::bool_ops::{BoolOpsNum, BooleanOps, unary_union};
 use crate::dimensions::{Dimensions, HasDimensions};
 use crate::geometry::{
@@ -325,7 +322,7 @@ impl<F: BoolOpsNum + 'static> Buffer for LineString<F> {
             // empty result
             Dimensions::ZeroDimensional => Point(self.0[0]).buffer_with_style(style),
             Dimensions::OneDimensional => {
-                let subject = line_string_to_shape_path(self);
+                let subject = BoolOpsCoord::cast(&self.0);
                 let shapes = subject.stroke(style.stroke_style(), false);
                 multi_polygon_from_shapes(shapes)
             }
@@ -349,7 +346,7 @@ impl<F: BoolOpsNum + 'static> Buffer for MultiLineString<F> {
                 // Treat degenerate line like a point, similar to JTS, whereas i_overlay returns an
                 // empty result
                 Dimensions::ZeroDimensional => degenerate_points.push(Point(line_string[0])),
-                Dimensions::OneDimensional => subject.push(line_string_to_shape_path(line_string)),
+                Dimensions::OneDimensional => subject.push(BoolOpsCoord::cast(&line_string.0)),
                 Dimensions::TwoDimensional => unreachable!("linestring can't be 2 dimensional"),
             }
         }
@@ -375,7 +372,7 @@ impl<F: BoolOpsNum + 'static> Buffer for Polygon<F> {
     type Scalar = F;
     fn buffer_with_style(&self, style: BufferStyle<Self::Scalar>) -> MultiPolygon<Self::Scalar> {
         let rewound = self.orient(Direction::Default);
-        let subject = rewound.rings().map(ring_to_shape_path).collect::<Vec<_>>();
+        let subject = <Polygon<F> as BooleanOps>::ShapeResource::from(&rewound);
         let shapes = subject.outline(&style.outline_style());
         multi_polygon_from_shapes(shapes)
     }
@@ -385,7 +382,7 @@ impl<F: BoolOpsNum + 'static> Buffer for MultiPolygon<F> {
     type Scalar = F;
     fn buffer_with_style(&self, style: BufferStyle<Self::Scalar>) -> MultiPolygon<Self::Scalar> {
         let rewound = self.orient(Direction::Default);
-        let subject = rewound.rings().map(ring_to_shape_path).collect::<Vec<_>>();
+        let subject = <MultiPolygon<F> as BooleanOps>::ShapeResource::from(&rewound);
         let shapes = subject.outline(&style.outline_style());
         multi_polygon_from_shapes(shapes)
     }
