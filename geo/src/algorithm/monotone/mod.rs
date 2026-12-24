@@ -1,3 +1,4 @@
+//! Subdivides polygons into x-monotone pieces for fast point queries.
 //!
 //! A polygon is *x-monotone* if every vertical line intersects it in a single
 //! point, a single line segment, or the empty set. For example, a vertical line

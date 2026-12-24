@@ -23,7 +23,7 @@ use std::{cell::Cell, mem::replace};
 /// Subdivision separates the arms while preserving the total area.
 ///
 /// ```
-/// use geo::{Area, monotone_subdivision, polygon};
+/// use geo::{Polygon, Relate, monotone_subdivision, polygon, wkt};
 ///
 /// let polygon = polygon![
 ///     (x: 0., y: 0.),
@@ -32,15 +32,18 @@ use std::{cell::Cell, mem::replace};
 ///     (x: 5., y: -5.),
 ///     (x: 0., y: 0.),
 /// ];
-/// let original_area = polygon.unsigned_area();
-/// let pieces = monotone_subdivision([polygon]);
-/// assert!(pieces.len() > 1);
-///
-/// let total_area: f64 = pieces
+/// let pieces: Vec<Polygon> = monotone_subdivision([polygon])
 ///     .into_iter()
-///     .map(|piece| piece.into_polygon().unsigned_area())
-///     .sum();
-/// assert_eq!(total_area, original_area);
+///     .map(|piece| piece.into_polygon())
+///     .collect();
+/// let expected = [
+///     wkt!(POLYGON((0. 0.,3. 0.,5. -5.,0. 0.))),
+///     wkt!(POLYGON((0. 0.,5. 5.,3. 0.,0. 0.))),
+/// ];
+/// assert_eq!(pieces.len(), expected.len());
+/// for (piece, expected) in pieces.iter().zip(&expected) {
+///     assert!(piece.relate(expected).is_equal_topo());
+/// }
 /// ```
 pub fn monotone_subdivision<T: GeoNum, I: IntoIterator<Item = Polygon<T>>>(
     iter: I,
