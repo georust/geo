@@ -34,7 +34,11 @@ pub use builder::monotone_subdivision;
 ///
 /// A point query on one [`MonoPoly`] takes `O(log n)` time for `n` vertices.
 /// The collection checks pieces sequentially and stops at the first match.
-/// A point outside the collection therefore requires checking every piece.
+/// Each piece first rejects a point by its bounding box
+/// (`MonoPoly::coordinate_position` checks `self.bounds` before the binary
+/// search), so a point outside the collection usually costs one box check per
+/// piece. Use this type for many point queries against the same polygon, where
+/// the one-off subdivision cost is amortised.
 ///
 /// # Example
 ///
