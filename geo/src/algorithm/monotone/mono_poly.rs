@@ -5,18 +5,19 @@ use crate::{
     Polygon, Rect, coordinate_position::CoordPos, old_sweep::SweepPoint,
 };
 
-/// Monotone polygon
+/// An x-monotone polygon represented by upper and lower boundary chains.
 ///
-/// A monotone polygon is a polygon that can be decomposed into two monotone
-/// chains (along the X-axis). This implies any vertical line intersects the
-/// polygon at most twice (or not at all).  These polygons support
-/// point-in-polygon queries in `O(log n)` time; use the `Intersects<Coord>`
-/// trait to query.
+/// Every nonempty vertical cross-section is connected. It can be a point or
+/// a segment, including a vertical edge of the polygon.
 ///
-/// This structure cannot be directly constructed.  Use
-/// `crate::algorithm::monotone_subdivision` algorithm to obtain a
-/// `Vec<MonoPoly>`.  Consider using `MonotonicPolygons` instead if you are not
-/// interested in the individual monotone polygons.
+/// Both chains run from the same leftmost vertex to the same rightmost vertex.
+/// Vertices are ordered by increasing `x`, breaking ties by increasing `y`.
+/// This ordering lets [`Intersects::intersects`] locate a point relative to
+/// the two chains by binary search in `O(log n)` time for `n` vertices.
+///
+/// Use [`monotone_subdivision`](crate::monotone_subdivision) to obtain individual
+/// pieces and [`Self::into_polygon`] to convert a piece back to a [`Polygon`].
+/// For queries across all pieces, use [`MonotonicPolygons`](crate::MonotonicPolygons).
 #[derive(Clone, PartialEq)]
 pub struct MonoPoly<T: GeoNum> {
     top: LineString<T>,
@@ -57,19 +58,19 @@ impl<T: GeoNum> MonoPoly<T> {
         Self { top, bot, bounds }
     }
 
-    /// Get a reference to the mono poly's top chain.
+    /// Borrows the upper chain.
     #[must_use]
     pub fn top(&self) -> &LineString<T> {
         &self.top
     }
 
-    /// Get a reference to the mono poly's bottom chain.
+    /// Borrows the lower chain.
     #[must_use]
     pub fn bot(&self) -> &LineString<T> {
         &self.bot
     }
 
-    /// Convert self to (top, bottom) pair of chains.
+    /// Returns the chains as `(upper, lower)`, both ordered from left to right.
     pub fn into_ls_pair(self) -> (LineString<T>, LineString<T>) {
         (self.top, self.bot)
     }
@@ -102,7 +103,8 @@ impl<T: GeoNum> MonoPoly<T> {
         ))
     }
 
-    /// Convert self into a [`Polygon`].
+    /// Builds a [`Polygon`] without holes by joining the upper chain to the
+    /// reversed lower chain to form a closed exterior ring.
     pub fn into_polygon(self) -> Polygon<T> {
         let mut down = self.bot.0;
         let mut top = self.top.0;
