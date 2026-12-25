@@ -1,6 +1,8 @@
 use criterion::{Criterion, criterion_group, criterion_main};
 use geo::intersects::Intersects;
-use geo::{MonotoneChainPolygon, MultiPolygon, Triangle};
+use geo::{
+    LineString, MonotoneChainPolygon, MultiPolygon, Polygon, Rect, Translate, Triangle, wkt,
+};
 
 fn line_rect_intersection(c: &mut Criterion) {
     use geo::{Line, Rect, coord};
@@ -326,6 +328,74 @@ fn linestring_polygon_intersection(c: &mut Criterion) {
     });
 }
 
+fn boundary_intersection(c: &mut Criterion) {
+    use criterion::black_box;
+
+    /// Benchmark each pairing of the polygons `a` and `b` and of their exteriors.
+    fn bench(c: &mut Criterion, name: &str, a: &Polygon, b: &Polygon, expected: bool) {
+        let mut group = c.benchmark_group(format!("Intersects {name}"));
+        let (a_line, b_line): (&LineString, &LineString) = (a.exterior(), b.exterior());
+        let a_multi = MultiPolygon::new(vec![a.clone()]);
+        let b_multi = MultiPolygon::new(vec![b.clone()]);
+        group.bench_function("Polygon, Polygon", |bencher| {
+            bencher.iter(|| assert_eq!(black_box(a).intersects(black_box(b)), expected));
+        });
+        group.bench_function("MultiPolygon, MultiPolygon", |bencher| {
+            bencher.iter(|| {
+                assert_eq!(
+                    black_box(&a_multi).intersects(black_box(&b_multi)),
+                    expected
+                )
+            });
+        });
+        group.bench_function("LineString, MultiPolygon", |bencher| {
+            bencher
+                .iter(|| assert_eq!(black_box(a_line).intersects(black_box(&b_multi)), expected));
+        });
+        group.bench_function("LineString, LineString", |bencher| {
+            bencher.iter(|| assert_eq!(black_box(a_line).intersects(black_box(b_line)), expected));
+        });
+        group.finish();
+    }
+
+    let norway = Polygon::new(geo_test_fixtures::norway_main::<f64>(), vec![]);
+    // the bounding boxes overlap
+    let disjoint = norway.translate(5., -4.);
+    bench(c, "large, disjoint", &norway, &disjoint, false);
+    let shifted = norway.translate(0.1, 0.05);
+    bench(c, "large, crossing", &norway, &shifted, true);
+
+    let ten_sides =
+        wkt!(POLYGON((3. 0.,7. 0.,9. 2.,10. 5.,9. 8.,7. 10.,3. 10.,1. 8.,0. 5.,1. 2.,3. 0.)));
+    let square = Rect::new((0., 0.), (10., 10.)).to_polygon();
+    bench(
+        c,
+        "squares, crossing",
+        &square,
+        &square.translate(5., 5.),
+        true,
+    );
+    bench(
+        c,
+        "10 sides, crossing",
+        &ten_sides,
+        &ten_sides.translate(5., 5.),
+        true,
+    );
+    bench(
+        c,
+        "10 sides, disjoint",
+        &ten_sides,
+        &ten_sides.translate(8.5, 8.5),
+        false,
+    );
+}
+
+criterion_group! {
+    name = bench_boundaries;
+    config = Criterion::default().sample_size(30);
+    targets = boundary_intersection
+}
 criterion_group! {
     name = bench_multi_polygons;
     config = Criterion::default().sample_size(10);
@@ -347,6 +417,7 @@ criterion_group! { bench_linestring_poly,linestring_polygon_intersection}
 criterion_group! { bench_line_rect_intersection,line_rect_intersection}
 
 criterion_main!(
+    bench_boundaries,
     bench_line_rect_intersection,
     bench_linestring_poly,
     bench_multi_polygons,

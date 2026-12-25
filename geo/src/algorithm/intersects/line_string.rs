@@ -1,9 +1,10 @@
 use super::polygon::first_coord_intersects;
 use super::segments::any_segments_intersect;
-use super::{Intersects, has_disjoint_bboxes, is_disjoint, total_rect};
+use super::{Intersects, any_pair_intersects, has_disjoint_bboxes, is_disjoint, total_rect};
 use crate::BoundingRect;
 use crate::*;
 use std::iter::once;
+use std::slice::from_ref;
 
 // Blanket implementation using self.lines().any().
 macro_rules! intersects_line_string_impl {
@@ -68,6 +69,12 @@ where
             _ => false,
         }
     }
+
+    fn any_member_intersects(lhs: &[Self], rhs: &[LineString<T>]) -> Option<bool> {
+        Some(any_pair_intersects(lhs, rhs, |a, _, b, b_rect| {
+            b_rect.is_some_and(|b_rect| line_string_intersects_line_string(a, b, b_rect))
+        }))
+    }
 }
 
 /// `b_rect` is the bounding box of `b`.
@@ -97,6 +104,10 @@ where
         let (rect, rhs_rect) = (self.bounding_rect(), rhs.bounding_rect());
         !is_disjoint(rect, rhs_rect) && line_string_intersects_polygon(self, rhs, rhs_rect)
     }
+
+    fn any_member_intersects(lhs: &[Self], rhs: &[Polygon<T>]) -> Option<bool> {
+        Some(line_strings_intersect_polygons(lhs, rhs))
+    }
 }
 
 impl<T> Intersects<MultiPolygon<T>> for LineString<T>
@@ -104,12 +115,28 @@ where
     T: GeoNum,
 {
     fn intersects(&self, rhs: &MultiPolygon<T>) -> bool {
-        if has_disjoint_bboxes(self, rhs) {
-            return false;
-        }
-        // splitting into `LineString intersects Polygon`
-        rhs.iter().any(|poly| self.intersects(poly))
+        line_strings_intersect_polygons(from_ref(self), &rhs.0)
     }
+
+    fn any_member_intersects(lhs: &[Self], rhs: &[MultiPolygon<T>]) -> Option<bool> {
+        Some(
+            rhs.iter()
+                .any(|multi_polygon| line_strings_intersect_polygons(lhs, &multi_polygon.0)),
+        )
+    }
+}
+
+fn line_strings_intersect_polygons<T: GeoNum>(
+    line_strings: &[LineString<T>],
+    polygons: &[Polygon<T>],
+) -> bool {
+    any_pair_intersects(
+        line_strings,
+        polygons,
+        |line_string, _, polygon, polygon_rect| {
+            line_string_intersects_polygon(line_string, polygon, polygon_rect)
+        },
+    )
 }
 
 /// `polygon_rect` is the bounding box of the exterior.
@@ -159,10 +186,22 @@ where
     G: BoundingRect<T>,
 {
     fn intersects(&self, rhs: &G) -> bool {
+        if let Some(intersects) = LineString::any_member_intersects(&self.0, from_ref(rhs)) {
+            return intersects;
+        }
         if has_disjoint_bboxes(self, rhs) {
             return false;
         }
         self.iter().any(|p| p.intersects(rhs))
+    }
+
+    fn any_member_intersects(lhs: &[Self], rhs: &[G]) -> Option<bool> {
+        for multi_line_string in lhs {
+            if LineString::any_member_intersects(&multi_line_string.0, rhs)? {
+                return Some(true);
+            }
+        }
+        Some(false)
     }
 }
 

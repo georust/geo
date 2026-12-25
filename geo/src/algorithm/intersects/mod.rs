@@ -38,6 +38,19 @@ use crate::*;
 /// ```
 pub trait Intersects<Rhs = Self> {
     fn intersects(&self, rhs: &Rhs) -> bool;
+
+    /// Whether a member of `lhs` intersects a member of `rhs`, or `None` if there is no
+    /// implementation faster than a call to [`Self::intersects`] for each pair.
+    ///
+    /// The blanket implementations for multi-geometries use this to compute the bounding box of
+    /// each member once.
+    #[doc(hidden)]
+    fn any_member_intersects(_lhs: &[Self], _rhs: &[Rhs]) -> Option<bool>
+    where
+        Self: Sized,
+    {
+        None
+    }
 }
 
 // Since `Intersects` is symmetric, we use a macro to
@@ -59,6 +72,10 @@ macro_rules! symmetric_intersects_impl {
         {
             fn intersects(&self, rhs: &$k) -> bool {
                 rhs.intersects(self)
+            }
+
+            fn any_member_intersects(lhs: &[Self], rhs: &[$k]) -> Option<bool> {
+                <$k>::any_member_intersects(rhs, lhs)
             }
         }
     };
@@ -120,6 +137,9 @@ where
     is_disjoint(a.bounding_rect().into(), b.bounding_rect().into())
 }
 
+/// The number of bounding boxes that [`any_pair_intersects`] holds without an allocation.
+const STACK_RECTS: usize = 8;
+
 /// Whether neither geometry is empty and the bounding boxes do not touch.
 #[inline]
 fn is_disjoint<T: CoordNum>(a: Option<Rect<T>>, b: Option<Rect<T>>) -> bool {
@@ -130,6 +150,50 @@ fn is_disjoint<T: CoordNum>(a: Option<Rect<T>>, b: Option<Rect<T>>) -> bool {
 #[inline]
 fn total_rect<T: CoordNum>(rects: impl Iterator<Item = Rect<T>>) -> Option<Rect<T>> {
     rects.reduce(|total, rect| total.rect_union(rect))
+}
+
+/// Whether `intersects` holds for a member of `a` and a member of `b` whose bounding boxes touch.
+///
+/// An empty member has no bounding box, and is passed to `intersects` with `None`.
+#[inline]
+fn any_pair_intersects<T, A, B>(
+    a: &[A],
+    b: &[B],
+    intersects: impl Fn(&A, Option<Rect<T>>, &B, Option<Rect<T>>) -> bool,
+) -> bool
+where
+    T: CoordNum,
+    A: BoundingRect<T, Output = Option<Rect<T>>>,
+    B: BoundingRect<T, Output = Option<Rect<T>>>,
+{
+    if let [a] = a {
+        let a_rect = a.bounding_rect();
+        return b.iter().any(|b| {
+            let b_rect = b.bounding_rect();
+            !is_disjoint(a_rect, b_rect) && intersects(a, a_rect, b, b_rect)
+        });
+    }
+
+    // few members do not need an allocation
+    let mut stack = [None; STACK_RECTS];
+    let mut heap = Vec::new();
+    let b_rects = if let Some(rects) = stack.get_mut(..b.len()) {
+        rects
+    } else {
+        heap.resize(b.len(), None);
+        &mut heap[..]
+    };
+    for (rect, b) in b_rects.iter_mut().zip(b) {
+        *rect = b.bounding_rect();
+    }
+    let b_total = total_rect(b_rects.iter().copied().flatten());
+    a.iter().any(|a| {
+        let a_rect = a.bounding_rect();
+        !is_disjoint(a_rect, b_total)
+            && b.iter().zip(&*b_rects).any(|(b, &b_rect)| {
+                !is_disjoint(a_rect, b_rect) && intersects(a, a_rect, b, b_rect)
+            })
+    })
 }
 
 #[cfg(test)]

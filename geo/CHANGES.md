@@ -6,6 +6,7 @@
   - <https://github.com/georust/geo/issues/1657>
 - FIX: `triangle_winding_order` uses the robust orientation predicate, so it agrees with `Winding::winding_order`. It used to return `Some(Clockwise)` for some degenerate triangles, such as one with two identical vertices, and could get the winding of a nearly collinear triangle wrong.
   - <https://github.com/georust/geo/issues/1608>
+- `Intersects` between `Polygon`, `MultiPolygon`, `LineString` and `MultiLineString` no longer compares each segment with each other segment where the bounding boxes overlap, and computes the bounding box of each member of a multi-geometry once. Large geometries that are close to each other but do not intersect are more than 100 times faster to test. Results do not change for valid geometries. They can change where a coordinate is NaN, and where a member of a `MultiPolygon` has an empty exterior and an interior.
 
 ## 0.34.0 - 2026-11.24
 

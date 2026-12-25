@@ -3,6 +3,7 @@ use crate::BoundingRect;
 use crate::CoordNum;
 use crate::geometry::*;
 use crate::geometry_delegate_impl;
+use std::slice::from_ref;
 
 impl<T, G> Intersects<G> for Geometry<T>
 where
@@ -20,6 +21,29 @@ where
 {
     geometry_delegate_impl! {
         fn intersects(&self, rhs: &G) -> bool;
+    }
+
+    fn any_member_intersects(lhs: &[Self], rhs: &[G]) -> Option<bool> {
+        for geometry in lhs {
+            let intersects = match geometry {
+                Geometry::LineString(g) => LineString::any_member_intersects(from_ref(g), rhs),
+                Geometry::MultiLineString(g) => {
+                    MultiLineString::any_member_intersects(from_ref(g), rhs)
+                }
+                Geometry::Polygon(g) => Polygon::any_member_intersects(from_ref(g), rhs),
+                Geometry::MultiPolygon(g) => MultiPolygon::any_member_intersects(from_ref(g), rhs),
+                Geometry::Point(_)
+                | Geometry::Line(_)
+                | Geometry::MultiPoint(_)
+                | Geometry::GeometryCollection(_)
+                | Geometry::Rect(_)
+                | Geometry::Triangle(_) => None,
+            }?;
+            if intersects {
+                return Some(true);
+            }
+        }
+        Some(false)
     }
 }
 symmetric_intersects_impl!(Coord<T>, Geometry<T>);

@@ -1,5 +1,5 @@
 use super::segments::any_segments_intersect;
-use super::{Intersects, has_disjoint_bboxes, is_disjoint};
+use super::{Intersects, any_pair_intersects, has_disjoint_bboxes, is_disjoint};
 use crate::coordinate_position::CoordPos;
 use crate::indexed::IntervalTreeMultiPolygon;
 use crate::{BoundingRect, CoordinatePosition};
@@ -8,6 +8,7 @@ use crate::{
     Polygon, Rect, Triangle,
 };
 use std::iter::once;
+use std::slice::from_ref;
 
 impl<T> Intersects<Coord<T>> for Polygon<T>
 where
@@ -56,6 +57,13 @@ where
         let (rect, polygon_rect) = (self.bounding_rect(), polygon.bounding_rect());
         !is_disjoint(rect, polygon_rect)
             && polygon_intersects_polygon(self, rect, polygon, polygon_rect)
+    }
+
+    fn any_member_intersects(lhs: &[Self], rhs: &[Polygon<T>]) -> Option<bool> {
+        // `rhs` first: for a MultiPolygon with one Polygon, `rhs` is the single member
+        Some(any_pair_intersects(rhs, lhs, |b, b_rect, a, a_rect| {
+            polygon_intersects_polygon(a, a_rect, b, b_rect)
+        }))
     }
 }
 
@@ -159,10 +167,22 @@ where
     G: BoundingRect<T>,
 {
     fn intersects(&self, rhs: &G) -> bool {
+        if let Some(intersects) = Polygon::any_member_intersects(&self.0, from_ref(rhs)) {
+            return intersects;
+        }
         if has_disjoint_bboxes(self, rhs) {
             return false;
         }
         self.iter().any(|p| p.intersects(rhs))
+    }
+
+    fn any_member_intersects(lhs: &[Self], rhs: &[G]) -> Option<bool> {
+        for multi_polygon in lhs {
+            if Polygon::any_member_intersects(&multi_polygon.0, rhs)? {
+                return Some(true);
+            }
+        }
+        Some(false)
     }
 }
 
