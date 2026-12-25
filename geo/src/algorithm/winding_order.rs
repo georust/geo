@@ -227,7 +227,7 @@ pub fn triangle_winding_order<T: GeoFloat>(tri: &Triangle<T>) -> Option<WindingO
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::{Point, coord};
+    use crate::{Point, coord, wkt};
 
     #[test]
     fn triangle_winding_degenerate() {
@@ -279,6 +279,15 @@ mod test {
             triangle_winding_order(&tri),
             tri.to_polygon().exterior().winding_order()
         );
+    }
+
+    #[test]
+    fn negative_zero() {
+        // The first vertex at -0.0 is in the middle of a straight edge.
+        let ccw = wkt!(LINESTRING (0. 0., 4. 0., 0. 4., -0. 2., 0. 0.));
+        assert_eq!(ccw.winding_order(), Some(WindingOrder::CounterClockwise));
+        let cw = wkt!(LINESTRING (0. 0., -0. 2., 0. 4., 4. 0., 0. 0.));
+        assert_eq!(cw.winding_order(), Some(WindingOrder::Clockwise));
     }
 
     #[test]

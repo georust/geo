@@ -167,6 +167,12 @@ mod idx_tests {
     }
 
     #[test]
+    fn collinear_points_with_negative_zero() {
+        let points = wkt!(MULTIPOINT (0. 0., -0. 2., 0. 4.));
+        assert_eq!(points.convex_hull(), wkt!(POLYGON ((0. 0., 0. 4., 0. 0.))));
+    }
+
+    #[test]
     fn convex_hull_idx_linestring() {
         // Index 2 (5 5) is strictly interior and must be dropped.
         let ls = wkt!(LINESTRING(0. 0.,10. 0.,5. 5.,10. 10.,0. 10.));

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- FIX: `-0.0` and `0.0` are now equal where coordinates are ordered. Previously, `Winding::winding_order` returned `None` for some valid rings that contain both, so `Relate` could give a wrong matrix.
 - FIX: `ChamberlainDuquetteArea` now subtracts the area of a polygon's holes whatever their winding order. Previously, a hole wound opposite to the exterior was added.
   - <https://github.com/georust/geo/issues/1657>
 - FIX: `triangle_winding_order` uses the robust orientation predicate, so it agrees with `Winding::winding_order`. It used to return `Some(Clockwise)` for some degenerate triangles, such as one with two identical vertices, and could get the winding of a nearly collinear triangle wrong.
