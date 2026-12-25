@@ -1,6 +1,9 @@
-use super::{Intersects, has_disjoint_bboxes};
+use super::polygon::first_coord_intersects;
+use super::segments::any_segments_intersect;
+use super::{Intersects, has_disjoint_bboxes, is_disjoint, total_rect};
 use crate::BoundingRect;
 use crate::*;
+use std::iter::once;
 
 // Blanket implementation using self.lines().any().
 macro_rules! intersects_line_string_impl {
@@ -51,10 +54,51 @@ intersects_line_string_impl!(Point<T>);
 intersects_line_string_impl!(MultiPoint<T>);
 
 intersects_line_string_impl!(Line<T>);
-intersects_line_string_impl!(LineString<T>);
+
+impl<T> Intersects<LineString<T>> for LineString<T>
+where
+    T: GeoNum,
+{
+    fn intersects(&self, rhs: &LineString<T>) -> bool {
+        // an empty line string intersects nothing
+        match (self.bounding_rect(), rhs.bounding_rect()) {
+            (Some(rect), Some(rhs_rect)) if rect.intersects(&rhs_rect) => {
+                line_string_intersects_line_string(self, rhs, rhs_rect)
+            }
+            _ => false,
+        }
+    }
+}
+
+/// `b_rect` is the bounding box of `b`.
+#[inline]
+fn line_string_intersects_line_string<T: GeoNum>(
+    a: &LineString<T>,
+    b: &LineString<T>,
+    b_rect: Rect<T>,
+) -> bool {
+    // a line string of one coordinate is a point
+    if let [coord] = a.0[..] {
+        return b.intersects(&coord);
+    }
+    if let [coord] = b.0[..] {
+        return a.intersects(&coord);
+    }
+    any_segments_intersect(once(a), once(b), b_rect)
+}
+
 symmetric_intersects_impl!(LineString<T>, MultiLineString<T>);
 
-intersects_line_string_impl!(area: Polygon<T>);
+impl<T> Intersects<Polygon<T>> for LineString<T>
+where
+    T: GeoNum,
+{
+    fn intersects(&self, rhs: &Polygon<T>) -> bool {
+        let (rect, rhs_rect) = (self.bounding_rect(), rhs.bounding_rect());
+        !is_disjoint(rect, rhs_rect) && line_string_intersects_polygon(self, rhs, rhs_rect)
+    }
+}
+
 impl<T> Intersects<MultiPolygon<T>> for LineString<T>
 where
     T: GeoNum,
@@ -66,6 +110,30 @@ where
         // splitting into `LineString intersects Polygon`
         rhs.iter().any(|poly| self.intersects(poly))
     }
+}
+
+/// `polygon_rect` is the bounding box of the exterior.
+#[inline]
+fn line_string_intersects_polygon<T: GeoNum>(
+    line_string: &LineString<T>,
+    polygon: &Polygon<T>,
+    polygon_rect: Option<Rect<T>>,
+) -> bool {
+    // if no lines intersections, then linestring is either disjoint or within the polygon
+    // therefore sufficient to check any one point
+    if first_coord_intersects(line_string, polygon, polygon_rect) {
+        return true;
+    }
+    // the interiors of an invalid polygon can be outside its exterior
+    let interior_rects = polygon
+        .interiors()
+        .iter()
+        .filter_map(LineString::bounding_rect);
+    let rings_rect = total_rect(interior_rects.chain(polygon_rect));
+    rings_rect.is_some_and(|rect| {
+        let rings = once(polygon.exterior()).chain(polygon.interiors());
+        any_segments_intersect(once(line_string), rings, rect)
+    })
 }
 
 impl<T> Intersects<Rect<T>> for LineString<T>

@@ -72,6 +72,7 @@ mod monotone_chain;
 mod point;
 mod polygon;
 mod rect;
+mod segments;
 mod triangle;
 
 // Helper function to check value lies between min and max.
@@ -116,14 +117,19 @@ where
     A: BoundingRect<T>,
     B: BoundingRect<T>,
 {
-    let mut disjoint_bbox = false;
-    if let Some(a_bbox) = a.bounding_rect().into()
-        && let Some(b_bbox) = b.bounding_rect().into()
-        && !a_bbox.intersects(&b_bbox)
-    {
-        disjoint_bbox = true;
-    }
-    disjoint_bbox
+    is_disjoint(a.bounding_rect().into(), b.bounding_rect().into())
+}
+
+/// Whether neither geometry is empty and the bounding boxes do not touch.
+#[inline]
+fn is_disjoint<T: CoordNum>(a: Option<Rect<T>>, b: Option<Rect<T>>) -> bool {
+    a.zip(b).is_some_and(|(a, b)| !a.intersects(&b))
+}
+
+/// The bounding box of `rects`, or `None` if there are none.
+#[inline]
+fn total_rect<T: CoordNum>(rects: impl Iterator<Item = Rect<T>>) -> Option<Rect<T>> {
+    rects.reduce(|total, rect| total.rect_union(rect))
 }
 
 #[cfg(test)]
