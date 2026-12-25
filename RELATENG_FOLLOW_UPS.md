@@ -6,6 +6,19 @@ rejected are listed so that they are not repeated.
 
 ## Open
 
+### Ignore the sign of zero in `winding_order`
+
+`winding_order` returns `None` for some valid rings that contain both `0.0` and
+`-0.0`, on `main` and on #1627. `relate` then gives a wrong matrix. These two
+polygons are equal, but the result is not `2FFF1FFF2`:
+
+    POLYGON((0 0,4 0,0 4,-0.0 2,0 0)) relate POLYGON((0 0,4 0,0 4,0 0))
+
+`least_index` in `geo/src/utils.rs` finds the lowest vertex with `total_cmp`, which
+orders `-0.0` before `0.0`. The vertex can then be in the middle of a straight
+edge, where the orientation test is collinear. The change affects every caller of
+`winding_order`, so it needs its own PR against `main`.
+
 ### Check the point-on-segment bounding box first
 
 `Intersects<Coord> for Line` in `geo/src/algorithm/intersects/line.rs` runs
@@ -24,8 +37,8 @@ measured yet.
 matrix. `impl_contains_from_relate!`, already used for `Polygon` in the same
 file, short-circuits, and would remove about 60 lines.
 
-This needs #1627, which provides the short-circuiting predicates. Not measured
-yet.
+This needs #1627, which provides the short-circuiting predicates. The change is
+#1681.
 
 ### Reduce the `winding_order` cost of ring extraction
 
@@ -57,13 +70,12 @@ when the last variant is in use.
 
 ### Decide how `relate` handles NaN
 
-`relate` panics in debug builds on a one-coordinate line with a NaN ordinate, on
-`main` and on #1627, because `NodeKey` debug-asserts against NaN. Release builds
-return a matrix.
+`relate` returns a matrix for NaN inputs on #1627, but no document defines what
+the matrix means. On `main` it panics in debug builds on some of them, because
+`NodeKey` debug-asserts against NaN.
 
-The hegel rules in `CLAUDE.md` ask for a full-domain property that asserts no
-panic, and `relate` fails it for this input. Choose one of these, and record the
-choice in the known-defects list in `CLAUDE.md`:
+Choose one of these, and record the choice in the known-defects list in
+`CLAUDE.md`:
 
 - Accept NaN and return a defined result.
 - Reject NaN at the `relate` entry point.
@@ -72,13 +84,34 @@ Results on `main` and #1627 for NaN inputs:
 
 | Input | `main`, debug | `main`, release | #1627, debug | #1627, release |
 |---|---|---|---|---|
-| One-coordinate NaN line, relate point | Panic | `FF0FFF0F2` | Panic | `FF1FFF0F2` |
-| One-coordinate NaN line, relate line | Panic | `FF0FFF102` | Panic | `FF1FFF102` |
+| One-coordinate NaN line, relate point | Panic | `FF0FFF0F2` | `FF1FFF0F2` | `FF1FFF0F2` |
+| One-coordinate NaN line, relate line | Panic | `FF0FFF102` | `FF1FFF102` | `FF1FFF102` |
 | Ring with a NaN first vertex, relate line | Panic | `102FF1102` | `FF2FF1102` | `FF2FF1102` |
 | Ring with a NaN interior vertex, relate line | `1F2001102` | `1F2001102` | `1F2001102` | `1F2001102` |
 
 `NodeSection` keeps `Option` vertices for this reason. A NaN ring fails
 `is_closed`, so its vertices can be absent. Required vertices would add a panic.
+
+### Locate crossings near an axis against overlapping polygons
+
+`error_bounds` in `relateng/node_sections.rs` scales with the rounded crossing, so
+it can miss the exact crossing where one coordinate is many orders of magnitude
+smaller than the ends of the edges. `relate` can then put the crossing on the
+wrong side of another polygon of the same collection. This collection covers the
+line, but `is_covers` returns `false`:
+
+    A: GEOMETRYCOLLECTION(
+         POLYGON((-0.4654741698486584 -1.6339595660533197,
+                  0.6039081650884625 4.076192621593412,-20 0.7,
+                  -0.4654741698486584 -1.6339595660533197)),
+         POLYGON((-5.2131098781885766e-18 -20,20 -20,20 20,
+                  -5.2131098781885766e-18 20,-5.2131098781885766e-18 -20)))
+    B: LINESTRING(-0.7071569996503871 0.6553248219802463,
+                  0.7416653853402886 1.057290040357007)
+
+The result is right if the edge at `x = -5.2e-18` moves by 1e-25 either way. An
+absolute term in `error_bounds`, from the coordinates of the edges, does not
+correct the result. `main` does not support overlapping polygons in a collection.
 
 ### Port `is_interior_segment` with the coverage validator
 
