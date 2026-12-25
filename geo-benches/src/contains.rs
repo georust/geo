@@ -501,8 +501,58 @@ fn bench_polygon_contains_multipoint(c: &mut Criterion) {
     }
 }
 
+fn bench_multi_polygon_contains_polygon(c: &mut Criterion) {
+    use geo::{Rect, Translate};
+
+    let norway = MultiPolygon::new(vec![Polygon::new(
+        geo_test_fixtures::norway_main::<f64>(),
+        vec![],
+    )]);
+    let square = Rect::new((0., 0.), (10., 10.)).to_polygon();
+    let squares = MultiPolygon::new(vec![square.clone(), square.translate(20., 0.)]);
+    let inside = Rect::new((9., 61.), (9.01, 61.01)).to_polygon();
+    // the bounding box of `norway` contains the bounding box
+    let crossing = Rect::new((6., 59.), (20., 69.)).to_polygon();
+
+    let cases: [(&str, &MultiPolygon, Polygon, bool); 5] = [
+        (
+            "large, outside the bounding box",
+            &norway,
+            norway.0[0].translate(0.1, 0.05),
+            false,
+        ),
+        ("large, crossing", &norway, crossing, false),
+        ("large, inside", &norway, inside, true),
+        (
+            "squares, outside the bounding box",
+            &squares,
+            square.translate(5., 5.),
+            false,
+        ),
+        (
+            "squares, inside",
+            &squares,
+            Rect::new((22., 2.), (28., 8.)).to_polygon(),
+            true,
+        ),
+    ];
+    for (name, multi_polygon, polygon, expected) in cases {
+        c.bench_function(
+            &format!("MultiPolygon contains Polygon ({name})"),
+            |bencher| {
+                bencher.iter(|| {
+                    let contains = criterion::black_box(multi_polygon)
+                        .contains(criterion::black_box(&polygon));
+                    assert_eq!(contains, expected);
+                });
+            },
+        );
+    }
+}
+
 criterion_group!(
     benches,
+    bench_multi_polygon_contains_polygon,
     criterion_benchmark,
     bench_line_contains_multi_point,
     bench_multipoint_contains_multipoint,
