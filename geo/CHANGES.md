@@ -16,6 +16,7 @@
   - <https://github.com/locationtech/jts/pull/989>
 - `Contains<Point>` / `Contains<Coord>` for `GeometryCollection` and `MultiLineString` now use the union semantics of the collection, consistent with `relate` and JTS: a point on the shared boundary of two adjacent polygon elements, or an endpoint shared by two line elements, lies in the interior of their union and is contained. Previously the check was member-wise and reported such points as not contained.
   - BREAKING: these impls (and the delegating impls on `Geometry`) now require `T: GeoFloat` instead of `T: GeoNum` (`CoordNum` for `MultiLineString`), because the evaluation goes through the relate engine. Point containment for integer coordinates remains available on the non-collection geometry types.
+- `MultiPolygon::contains` for `Line`, `LineString`, `MultiLineString`, `Polygon`, `MultiPolygon`, `GeometryCollection`, `Rect` and `Triangle` stops as soon as the answer is known, and does not compute the full DE-9IM matrix. It is more than 100 times faster where the bounding box of the argument is not inside the bounding box of a large `MultiPolygon`.
 
 ## 0.34.0 - 2026-11.24
 

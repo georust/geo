@@ -1,9 +1,9 @@
 use super::{Contains, impl_contains_from_relate, impl_contains_geometry_for};
+use crate::HasDimensions;
 use crate::coordinate_position::CoordPos;
 use crate::geometry::*;
 use crate::indexed::IntervalTreeMultiPolygon;
 use crate::{GeoFloat, GeoNum};
-use crate::{HasDimensions, Relate};
 
 use crate::{Coord, LineString, MultiPolygon, Polygon};
 
@@ -108,84 +108,74 @@ impl<T: GeoNum> Contains<Point<T>> for IntervalTreeMultiPolygon<T> {
     }
 }
 
-impl<F> Contains<Line<F>> for MultiPolygon<F>
-where
-    F: GeoFloat,
-{
-    fn contains(&self, rhs: &Line<F>) -> bool {
-        rhs.relate(self).is_within()
-    }
-}
-
-impl<F> Contains<LineString<F>> for MultiPolygon<F>
-where
-    F: GeoFloat,
-{
-    fn contains(&self, rhs: &LineString<F>) -> bool {
-        rhs.relate(self).is_within()
-    }
-}
-
-impl<F> Contains<MultiLineString<F>> for MultiPolygon<F>
-where
-    F: GeoFloat,
-{
-    fn contains(&self, rhs: &MultiLineString<F>) -> bool {
-        rhs.relate(self).is_within()
-    }
-}
-
-impl<F> Contains<Polygon<F>> for MultiPolygon<F>
-where
-    F: GeoFloat,
-{
-    fn contains(&self, rhs: &Polygon<F>) -> bool {
-        rhs.relate(self).is_within()
-    }
-}
-
-impl<F> Contains<MultiPolygon<F>> for MultiPolygon<F>
-where
-    F: GeoFloat,
-{
-    fn contains(&self, rhs: &MultiPolygon<F>) -> bool {
-        rhs.relate(self).is_within()
-    }
-}
-
-impl<F> Contains<GeometryCollection<F>> for MultiPolygon<F>
-where
-    F: GeoFloat,
-{
-    fn contains(&self, rhs: &GeometryCollection<F>) -> bool {
-        rhs.relate(self).is_within()
-    }
-}
-
-impl<F> Contains<Rect<F>> for MultiPolygon<F>
-where
-    F: GeoFloat,
-{
-    fn contains(&self, rhs: &Rect<F>) -> bool {
-        rhs.relate(self).is_within()
-    }
-}
-
-impl<F> Contains<Triangle<F>> for MultiPolygon<F>
-where
-    F: GeoFloat,
-{
-    fn contains(&self, rhs: &Triangle<F>) -> bool {
-        rhs.relate(self).is_within()
-    }
-}
-
+impl_contains_from_relate!(MultiPolygon<T>, [Line<T>, LineString<T>, Polygon<T>, MultiLineString<T>, MultiPolygon<T>, GeometryCollection<T>, Rect<T>, Triangle<T>]);
 impl_contains_geometry_for!(MultiPolygon<T>);
 
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::{Convert, MultiPoint, Relate, coord, polygon, wkt};
+    use crate::{BoundingRect, Convert, MultiPoint, Relate, Translate, coord, polygon, wkt};
+
+    #[test]
+    fn line_on_an_edge_that_another_member_touches() {
+        let multi_polygon = wkt!(MULTIPOLYGON(
+            ((0. 0.,8. 0.,8. 8.,0. 8.,0. 0.)),
+            ((8. 4.,12. 2.,12. 6.,8. 4.))
+        ));
+        let inside = wkt!(LINESTRING(4. 4.,8. 0.,8. 8.));
+        assert!(multi_polygon.contains(&inside));
+        assert!(multi_polygon.contains(&MultiLineString::new(vec![inside.clone()])));
+        assert!(multi_polygon.contains(&GeometryCollection::from(vec![inside.clone()])));
+        assert!(multi_polygon.contains(&Geometry::from(inside)));
+
+        let outside = wkt!(LINESTRING(4. 4.,8. 0.,8. 9.));
+        assert!(!multi_polygon.contains(&outside));
+        let on_boundary = wkt!(LINESTRING(8. 0.,8. 8.));
+        assert!(!multi_polygon.contains(&on_boundary));
+    }
+
+    #[test]
+    fn multi_polygon_contains_agrees_with_within() {
+        // the second member is in the hole of the first
+        let multi_polygon = wkt!(MULTIPOLYGON(
+            ((0. 0.,10. 0.,10. 10.,0. 10.,0. 0.),(2. 2.,2. 8.,8. 8.,8. 2.,2. 2.)),
+            ((4. 4.,6. 4.,6. 6.,4. 6.,4. 4.))
+        ));
+        let polygon = wkt!(POLYGON((0. 0.,1. 0.,1. 1.,0. 1.,0. 0.)));
+        let mut counts = [0; 2];
+        for dx in -2..=11 {
+            for dy in -2..=11 {
+                let polygon = polygon.translate(f64::from(dx), f64::from(dy));
+                let rect = polygon.bounding_rect().unwrap();
+                let geometries: [Geometry; 8] = [
+                    Line::new(rect.min(), rect.max()).into(),
+                    polygon.exterior().clone().into(),
+                    MultiLineString::new(vec![polygon.exterior().clone()]).into(),
+                    MultiPolygon::new(vec![polygon.clone()]).into(),
+                    Geometry::GeometryCollection(vec![polygon.clone()].into()),
+                    rect.into(),
+                    Triangle::new(rect.min(), rect.max(), polygon.exterior().0[1]).into(),
+                    polygon.into(),
+                ];
+                for geometry in geometries {
+                    let expected = geometry.relate(&multi_polygon).is_within();
+                    assert_eq!(multi_polygon.contains(&geometry), expected, "{geometry:?}");
+                    counts[usize::from(expected)] += 1;
+                }
+            }
+        }
+        assert!(counts.iter().all(|count| *count > 100), "{counts:?}");
+    }
+
+    #[test]
+    fn multi_polygon_contains_nothing_empty() {
+        let multi_polygon = wkt!(MULTIPOLYGON(((0. 0.,4. 0.,4. 4.,0. 4.,0. 0.))));
+        assert!(!multi_polygon.contains(&LineString::<f64>::empty()));
+        assert!(!multi_polygon.contains(&Polygon::<f64>::empty()));
+        assert!(!multi_polygon.contains(&MultiPolygon::<f64>::empty()));
+        assert!(!MultiPolygon::<f64>::empty().contains(&multi_polygon));
+        assert!(!MultiPolygon::<f64>::empty().contains(&MultiPolygon::<f64>::empty()));
+    }
 
     fn make_test_pts() -> [Coord<f64>; 7] {
         let pt_a = coord! {x: 0., y: 0.};
