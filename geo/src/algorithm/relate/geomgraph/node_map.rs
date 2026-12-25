@@ -34,16 +34,16 @@ where
     }
 }
 
+/// A map key for a node coordinate, ordered by x, then by y. `-0.0` and
+/// `0.0` are the same key. NaNs are ordered by `total_cmp`.
 #[derive(Clone)]
-struct NodeKey<F: GeoFloat>(Coord<F>);
+pub(crate) struct NodeKey<F: GeoFloat>(pub(crate) Coord<F>);
 
 impl<F: GeoFloat> std::cmp::Ord for NodeKey<F> {
     fn cmp(&self, other: &NodeKey<F>) -> std::cmp::Ordering {
-        debug_assert!(!self.0.x.is_nan());
-        debug_assert!(!self.0.y.is_nan());
-        debug_assert!(!other.0.x.is_nan());
-        debug_assert!(!other.0.y.is_nan());
-        crate::utils::lex_cmp(&self.0, &other.0)
+        // `total_cmp` alone orders `-0.0` before `0.0`
+        let cmp = |a: F, b: F| a.partial_cmp(&b).unwrap_or_else(|| a.total_cmp(&b));
+        cmp(self.0.x, other.0.x).then_with(|| cmp(self.0.y, other.0.y))
     }
 }
 
@@ -55,11 +55,7 @@ impl<F: GeoFloat> std::cmp::PartialOrd for NodeKey<F> {
 
 impl<F: GeoFloat> std::cmp::PartialEq for NodeKey<F> {
     fn eq(&self, other: &NodeKey<F>) -> bool {
-        debug_assert!(!self.0.x.is_nan());
-        debug_assert!(!self.0.y.is_nan());
-        debug_assert!(!other.0.x.is_nan());
-        debug_assert!(!other.0.y.is_nan());
-        self.0 == other.0
+        self.cmp(other).is_eq()
     }
 }
 
@@ -108,5 +104,21 @@ where
     /// Iterates across `NF::Node`s in lexical order of their `Coord`
     pub fn into_iter(self) -> impl Iterator<Item = NF::Node> {
         self.map.into_values()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::coord;
+
+    #[test]
+    fn signed_zeros_are_one_key() {
+        let key = |x: f64, y: f64| NodeKey(coord! { x: x, y: y });
+        assert_eq!(key(-0., 1.).cmp(&key(0., 1.)), std::cmp::Ordering::Equal);
+        assert_eq!(key(1., 0.).cmp(&key(1., -0.)), std::cmp::Ordering::Equal);
+        assert!(key(0., 1.) < key(-0., 2.));
+        assert!(key(-1., 0.) < key(-0., -0.));
+        assert!(key(0., 0.) < key(f64::MIN_POSITIVE, -0.));
     }
 }
