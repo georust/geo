@@ -1,6 +1,5 @@
 pub(crate) use edge_end_builder::EdgeEndBuilder;
 pub use geomgraph::intersection_matrix::IntersectionMatrix;
-use relate_operation::RelateOperation;
 
 use crate::geometry::*;
 #[deprecated(
@@ -8,13 +7,28 @@ use crate::geometry::*;
     note = "PreparedGeometry has moved to geo::indexed::PreparedGeometry"
 )]
 pub use crate::indexed::PreparedGeometry;
+#[deprecated(
+    since = "0.35.0",
+    note = "part of the legacy graph-based relate engine, superseded by RelateNG; will be removed in a future release"
+)]
 pub use crate::relate::geomgraph::GeometryGraph;
 use crate::{BoundingRect, GeoFloat, GeometryCow, HasDimensions};
 
+// The legacy graph-based engine is kept in-tree (still reachable through
+// `Relate::geometry_graph` and `PreparedGeometry`) until a future breaking
+// release removes it; `relate` itself now evaluates through `relateng`.
+#[allow(dead_code)]
 mod edge_end_builder;
 pub(crate) mod geomgraph;
+#[allow(dead_code, deprecated)]
 mod relate_operation;
 pub(crate) mod relateng;
+
+/// A borrowed view of a geometry that [`Relate`] can evaluate.
+///
+/// See [`Relate::geometry_cow`].
+#[derive(Clone, Debug)]
+pub struct GeometryView<'a, F: GeoFloat>(pub(crate) GeometryCow<'a, F>);
 
 /// Topologically relate two geometries based on [DE-9IM](https://en.wikipedia.org/wiki/DE-9IM) semantics.
 ///
@@ -62,17 +76,70 @@ pub(crate) mod relateng;
 pub trait Relate<F: GeoFloat>: BoundingRect<F> + HasDimensions {
     /// Returns a noded topology graph for the geometry.
     ///
+    /// Used by the legacy graph-based relate engine; `relate` itself no
+    /// longer calls this.
+    ///
     /// # Params
     ///
     /// `idx`: 0 or 1, designating A or B (respectively) in the role this geometry plays
     ///        in the relation. e.g. in `a.relate(b)`
-    fn geometry_graph(&self, idx: usize) -> GeometryGraph<'_, F>;
+    #[deprecated(
+        since = "0.35.0",
+        note = "part of the legacy graph-based relate engine, superseded by RelateNG; will be removed in a future release"
+    )]
+    #[allow(deprecated)]
+    fn geometry_graph(&self, idx: usize) -> GeometryGraph<'_, F> {
+        GeometryGraph::new(idx, self.geometry_cow().0)
+    }
+
+    /// Returns a borrowed view of the geometry for relate evaluation.
+    ///
+    /// A type that contains a geometry can return the view of that geometry:
+    ///
+    /// ```
+    /// use geo::dimensions::{Dimensions, HasDimensions};
+    /// use geo::relate::{GeometryView, Relate};
+    /// use geo::{BoundingRect, Polygon, Rect, wkt};
+    ///
+    /// struct Feature {
+    ///     geometry: Polygon,
+    /// }
+    ///
+    /// impl Relate<f64> for Feature {
+    ///     fn geometry_cow(&self) -> GeometryView<'_, f64> {
+    ///         self.geometry.geometry_cow()
+    ///     }
+    /// }
+    /// # impl BoundingRect<f64> for Feature {
+    /// #     type Output = Option<Rect>;
+    /// #     fn bounding_rect(&self) -> Self::Output {
+    /// #         self.geometry.bounding_rect()
+    /// #     }
+    /// # }
+    /// # impl HasDimensions for Feature {
+    /// #     fn is_empty(&self) -> bool {
+    /// #         self.geometry.is_empty()
+    /// #     }
+    /// #     fn dimensions(&self) -> Dimensions {
+    /// #         self.geometry.dimensions()
+    /// #     }
+    /// #     fn boundary_dimensions(&self) -> Dimensions {
+    /// #         self.geometry.boundary_dimensions()
+    /// #     }
+    /// # }
+    ///
+    /// let feature = Feature {
+    ///     geometry: wkt!(POLYGON((0. 0.,2. 0.,2. 2.,0. 0.))),
+    /// };
+    /// assert!(feature.relate(&wkt!(POINT(1.5 0.5))).is_contains());
+    /// ```
+    fn geometry_cow(&self) -> GeometryView<'_, F>;
 
     fn relate(&self, other: &impl Relate<F>) -> IntersectionMatrix
     where
         Self: Sized,
     {
-        RelateOperation::new(self, other).compute_intersection_matrix()
+        relateng::relate_ng::relate(&self.geometry_cow().0, &other.geometry_cow().0)
     }
 }
 
@@ -80,8 +147,8 @@ macro_rules! relate_impl {
     ($($t:ty ,)*) => {
         $(
             impl<F: GeoFloat> Relate<F> for $t {
-                fn geometry_graph(&self, arg_index: usize) -> GeometryGraph<'_, F> {
-                    $crate::relate::GeometryGraph::new(arg_index, GeometryCow::from(self))
+                fn geometry_cow(&self) -> GeometryView<'_, F> {
+                    GeometryView(GeometryCow::from(self))
                 }
             }
             impl<F: GeoFloat> From<$t> for PreparedGeometry<'static, $t, F> {
