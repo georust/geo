@@ -98,6 +98,15 @@ mod test {
     use super::*;
     use crate::IsConvex;
 
+    #[test]
+    fn negative_zero() {
+        // The point at -0.0 is in the middle of an edge of the hull.
+        let points = wkt!(MULTIPOINT (0. 0., 4. 0., 4. 4., 0. 4., -0. 2.));
+        let mut coords: Vec<_> = points.iter().map(|p| p.0).collect();
+        let expected = wkt!(LINESTRING (0. 0., 4. 0., 4. 4., 0. 4., 0. 0.));
+        assert_eq!(graham_hull(&mut coords, false), expected);
+    }
+
     fn brute_force_convexity<T: GeoNum>(initial: &[Coord<T>]) -> bool {
         // for every adjacent pair of points, all other points must be on the same side of the line formed by the two points
         // the side returned for all must be the same

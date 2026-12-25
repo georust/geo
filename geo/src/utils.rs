@@ -90,9 +90,19 @@ use std::cmp::Ordering;
 
 /// Compare two coordinates lexicographically: first by the
 /// x coordinate, and break ties with the y coordinate.
+///
+/// `-0.0` and `0.0` are equal.
 #[inline]
 pub fn lex_cmp<T: GeoNum>(p: &Coord<T>, q: &Coord<T>) -> Ordering {
-    p.x.total_cmp(&q.x).then(p.y.total_cmp(&q.y))
+    // `total_cmp` orders -0.0 before 0.0.
+    let cmp = |a: T, b: T| {
+        if a == b {
+            Ordering::Equal
+        } else {
+            a.total_cmp(&b)
+        }
+    };
+    cmp(p.x, q.x).then_with(|| cmp(p.y, q.y))
 }
 
 /// Compute index of the least point in slice. Comparison is

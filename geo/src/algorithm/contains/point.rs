@@ -1,7 +1,6 @@
 use super::{Contains, impl_contains_from_relate, impl_contains_geometry_for};
 use crate::algorithm::{CoordsIter, HasDimensions};
 use crate::geometry::*;
-use crate::utils::lex_cmp;
 use crate::{CoordNum, GeoFloat, GeoNum};
 
 // ┌────────────────────────────────┐
@@ -182,15 +181,18 @@ where
             return false;
         }
 
-        let pt_cmp = |a: &Point<T>, b: &Point<T>| lex_cmp(&a.0, &b.0);
-
-        let mut self_order = self.0.clone();
-        self_order.sort_unstable_by(pt_cmp);
-        self_order.dedup();
-
-        let mut other_order = multi_point.0.clone();
-        other_order.sort_unstable_by(pt_cmp);
-        other_order.dedup();
+        // This order is cheaper than `lex_cmp`, but needs coordinates without -0.0.
+        let pt_cmp =
+            |a: &Coord<T>, b: &Coord<T>| a.x.total_cmp(&b.x).then_with(|| a.y.total_cmp(&b.y));
+        let sorted = |points: &MultiPoint<T>| {
+            // The sum is 0.0 for -0.0.
+            let mut coords: Vec<_> = points.iter().map(|p| p.0 + Coord::zero()).collect();
+            coords.sort_unstable_by(pt_cmp);
+            coords.dedup();
+            coords
+        };
+        let self_order = sorted(self);
+        let other_order = sorted(multi_point);
 
         if other_order.len() > self_order.len() {
             return false;
@@ -228,7 +230,14 @@ where
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::{MultiPoint, Relate, coord, point};
+    use crate::{MultiPoint, Relate, coord, point, wkt};
+
+    #[test]
+    fn multipoint_with_negative_zero_contains_multipoint() {
+        let points = wkt!(MULTIPOINT (0. 1., -0. 2.));
+        assert!(points.contains(&wkt!(MULTIPOINT (0. 2.))));
+        assert!(!points.contains(&wkt!(MULTIPOINT (0. 3.))));
+    }
 
     #[test]
     /**
