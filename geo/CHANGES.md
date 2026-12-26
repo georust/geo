@@ -6,6 +6,10 @@
   - <https://github.com/georust/geo/issues/1657>
 - FIX: `triangle_winding_order` uses the robust orientation predicate, so it agrees with `Winding::winding_order`. It used to return `Some(Clockwise)` for some degenerate triangles, such as one with two identical vertices, and could get the winding of a nearly collinear triangle wrong.
   - <https://github.com/georust/geo/issues/1608>
+- FIX: `Substring` and `SubstringableLine` no longer return NaN coordinates for a zero-length `Line`, and a bound at the end of a `Line` returns its exact end coordinate.
+  - <https://github.com/georust/geo/pull/1684>
+- FIX: `Substring` and `SubstringableLine` return two equal coordinates, as documented, for a zero-length range at the end of a `LineString`. Previously, they returned a `LineString` with one coordinate.
+  - <https://github.com/georust/geo/pull/1684>
 
 ## 0.34.0 - 2026-11.24
 

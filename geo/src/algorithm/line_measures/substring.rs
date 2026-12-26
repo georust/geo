@@ -33,8 +33,8 @@ pub enum SubstringError {
     /// Input contains a non-finite coordinate (NaN or infinity).
     #[error("input contains a non-finite coordinate")]
     NonFiniteCoordinate,
-    /// Range invalid: `start > end`, or `start`/`end` is not finite.
-    #[error("invalid range: start must be <= end and both must be finite")]
+    /// Range invalid: `start > end`, or `start`/`end` is NaN.
+    #[error("invalid range: start must be <= end and neither may be NaN")]
     InvalidRange,
 }
 
@@ -134,6 +134,25 @@ pub trait Substring<F: CoordFloat>: InterpolatePoint<F> + Length<F> + Sized {
 
 impl<F: CoordFloat, M: InterpolatePoint<F> + Length<F>> Substring<F> for M {}
 
+/// A distance at or beyond an end returns that end's coord: interpolation can drift in
+/// non-Euclidean metrics, and divides by zero on a zero-length segment.
+fn coord_at_distance<F: CoordFloat>(
+    metric_space: &impl InterpolatePoint<F>,
+    segment: &Line<F>,
+    segment_length: F,
+    distance: F,
+) -> Coord<F> {
+    if distance <= F::zero() {
+        segment.start
+    } else if distance >= segment_length {
+        segment.end
+    } else {
+        metric_space
+            .point_at_distance_between(segment.start_point(), segment.end_point(), distance)
+            .0
+    }
+}
+
 impl<F: CoordFloat> SubstringableLine<F> for Line<F> {
     type Output = Result<Line<F>, SubstringError>;
 
@@ -154,12 +173,10 @@ impl<F: CoordFloat> SubstringableLine<F> for Line<F> {
         let start = start.max(F::zero()).min(total);
         let end = end.max(F::zero()).min(total);
 
-        let start_pt =
-            metric_space.point_at_distance_between(self.start_point(), self.end_point(), start);
-        let end_pt =
-            metric_space.point_at_distance_between(self.start_point(), self.end_point(), end);
-
-        Ok(Line::new(start_pt, end_pt))
+        Ok(Line::new(
+            coord_at_distance(metric_space, self, total, start),
+            coord_at_distance(metric_space, self, total, end),
+        ))
     }
 
     fn substring_by_ratio<M: InterpolatePoint<F> + Length<F>>(
@@ -212,25 +229,6 @@ impl<F: CoordFloat> SubstringableLine<F> for LineString<F> {
         let mut coords: Vec<Coord<F>> = Vec::with_capacity(self.0.len() + 1);
         let mut cum = F::zero();
         let mut emitted_start = false;
-        // When the bound lands exactly on a parent vertex, prefer
-        // the original coord over re-interpolating: it's exact, and
-        // it avoids floating-point drift in non-Euclidean metrics
-        // where `point_at_distance_between(a, b, len(a, b)) != b`.
-        let clamp = |segment: &Line<F>, seg_len: F, distance_along: F| -> Coord<F> {
-            if distance_along <= F::zero() {
-                segment.start
-            } else if distance_along >= seg_len {
-                segment.end
-            } else {
-                metric_space
-                    .point_at_distance_between(
-                        segment.start_point(),
-                        segment.end_point(),
-                        distance_along,
-                    )
-                    .0
-            }
-        };
 
         for segment in self.lines() {
             let seg_len = metric_space.length(&segment);
@@ -238,12 +236,12 @@ impl<F: CoordFloat> SubstringableLine<F> for LineString<F> {
 
             if !emitted_start && seg_end >= start {
                 let local = start - cum;
-                coords.push(clamp(&segment, seg_len, local));
+                coords.push(coord_at_distance(metric_space, &segment, seg_len, local));
                 emitted_start = true;
                 // If start landed exactly on segment.end, the next interior-vertex
-                // emission below would duplicate it. Skip the rest of this iteration;
-                // the next iteration handles end-emission and beyond.
-                if local >= seg_len {
+                // emission below would duplicate it, so leave end to a later segment.
+                // If end is here too, emit it now: there may be no later segment.
+                if local >= seg_len && end > seg_end {
                     cum = seg_end;
                     continue;
                 }
@@ -257,7 +255,7 @@ impl<F: CoordFloat> SubstringableLine<F> for LineString<F> {
 
             if seg_end >= end {
                 let local = end - cum;
-                coords.push(clamp(&segment, seg_len, local));
+                coords.push(coord_at_distance(metric_space, &segment, seg_len, local));
                 break;
             }
 
@@ -331,9 +329,9 @@ mod tests {
     #[test]
     fn substring_line_clamps_out_of_range() {
         let line = wkt!(LINE(0.0 0.0,10.0 0.0));
-        let result = line.substring_by_distance(&Euclidean, -5.0, 100.0).unwrap();
-        let expected = wkt!(LINE(0.0 0.0,10.0 0.0));
-        assert_eq!(result, expected);
+        for (start, end) in [(-5.0, 100.0), (f64::NEG_INFINITY, f64::INFINITY)] {
+            assert_eq!(line.substring_by_distance(&Euclidean, start, end), Ok(line));
+        }
     }
 
     #[test]
@@ -342,6 +340,13 @@ mod tests {
         let result = line.substring_by_distance(&Euclidean, 4.0, 4.0).unwrap();
         let expected = wkt!(LINE(4.0 0.0,4.0 0.0));
         assert_eq!(result, expected);
+    }
+
+    #[test]
+    fn substring_line_zero_length_input() {
+        let line = wkt!(LINE(1.0 1.0,1.0 1.0));
+        assert_eq!(line.substring_by_distance(&Euclidean, 0.0, 5.0), Ok(line));
+        assert_eq!(line.substring_by_ratio(&Euclidean, 0.0, 1.0), Ok(line));
     }
 
     #[test]
@@ -412,10 +417,12 @@ mod tests {
     #[test]
     fn substring_linestring_clamps_out_of_range() {
         let line_string = wkt!(LINESTRING(0.0 0.0, 10.0 0.0, 20.0 0.0));
-        let result = line_string
-            .substring_by_distance(&Euclidean, -5.0, 100.0)
-            .unwrap();
-        assert_eq!(result, line_string);
+        for (start, end) in [(-5.0, 100.0), (f64::NEG_INFINITY, f64::INFINITY)] {
+            assert_eq!(
+                line_string.substring_by_distance(&Euclidean, start, end),
+                Ok(line_string.clone())
+            );
+        }
     }
 
     #[test]
@@ -426,6 +433,31 @@ mod tests {
             .unwrap();
         let expected = wkt!(LINESTRING(7.0 0.0, 7.0 0.0));
         assert_eq!(result, expected);
+    }
+
+    #[test]
+    fn substring_linestring_zero_length_range_at_end() {
+        let line_string = wkt!(LINESTRING(0.0 0.0, 10.0 0.0, 20.0 0.0));
+        let expected = wkt!(LINESTRING(20.0 0.0, 20.0 0.0));
+        for (start, end) in [(20.0, 20.0), (30.0, 40.0)] {
+            assert_eq!(
+                line_string.substring_by_distance(&Euclidean, start, end),
+                Ok(expected.clone())
+            );
+        }
+        assert_eq!(
+            line_string.substring_by_ratio(&Euclidean, 1.0, 1.0),
+            Ok(expected)
+        );
+    }
+
+    #[test]
+    fn substring_linestring_zero_length_input() {
+        let line_string = wkt!(LINESTRING(1.0 1.0, 1.0 1.0));
+        assert_eq!(
+            line_string.substring_by_distance(&Euclidean, 0.0, 5.0),
+            Ok(line_string)
+        );
     }
 
     #[test]
@@ -516,6 +548,12 @@ mod tests {
     mod haversine {
         use super::*;
         use crate::Haversine;
+
+        #[test]
+        fn substring_line_haversine_full_range() {
+            let line = wkt!(LINE(10.0 20.0,125.0 25.0));
+            assert_eq!(line.substring_by_ratio(&Haversine, 0.0, 1.0), Ok(line));
+        }
 
         #[test]
         fn substring_linestring_haversine_round_trip_full_length() {
