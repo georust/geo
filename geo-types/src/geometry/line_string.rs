@@ -308,11 +308,18 @@ impl<T: CoordNum> LineString<T> {
     /// Close the [`LineString`]. Specifically, if the [`LineString`] has at least one [`Coord`], and
     /// the value of the first [`Coord`] **does not** equal the value of the last [`Coord`], then a
     /// new [`Coord`] is added to the end with the value of the first [`Coord`].
+    ///
+    /// If either end has a NaN ordinate, the [`LineString`] is left unchanged: NaN is unequal
+    /// to everything, including itself, so appending the first [`Coord`] could never close it
+    /// and repeated calls would keep growing it. Such a [`LineString`] remains not closed,
+    /// as reported by [`is_closed`](Self::is_closed).
     pub fn close(&mut self) {
-        if !self.is_closed() {
+        let (Some(&first), Some(&last)) = (self.0.first(), self.0.last()) else {
             // by definition, we treat empty LineString's as closed.
-            debug_assert!(!self.0.is_empty());
-            self.0.push(self.0[0]);
+            return;
+        };
+        if first != last && !has_nan(first) && !has_nan(last) {
+            self.0.push(first);
         }
     }
 
@@ -362,6 +369,13 @@ impl<T: CoordNum> LineString<T> {
     pub fn is_closed(&self) -> bool {
         self.0.first() == self.0.last()
     }
+}
+
+/// Whether either ordinate is NaN. Only NaN is unequal to itself, so this is
+/// always false for integer coordinates.
+#[allow(clippy::eq_op)]
+fn has_nan<T: CoordNum>(coord: Coord<T>) -> bool {
+    coord.x != coord.x || coord.y != coord.y
 }
 
 /// Turn a [`Vec`] of [`Point`]-like objects into a [`LineString`].
@@ -696,6 +710,42 @@ mod test {
         let expected = LineString::new(vec![start, end]);
 
         assert_eq!(expected, LineString::from(line));
+    }
+
+    #[test]
+    fn close_does_not_grow_linestring_with_nan_end() {
+        // see https://github.com/georust/geo/issues/1677
+        let start = coord! { x: 0.0, y: f64::NAN };
+        let mut ls = LineString::new(vec![
+            start,
+            coord! { x: 1.0, y: 0.0 },
+            coord! { x: 1.0, y: 1.0 },
+            start,
+        ]);
+        ls.close();
+        ls.close();
+        assert_eq!(ls.0.len(), 4);
+        assert!(!ls.is_closed());
+
+        // A NaN only at the last end is likewise left alone.
+        let mut ls = LineString::new(vec![
+            coord! { x: 0.0, y: 0.0 },
+            coord! { x: 1.0, y: 0.0 },
+            coord! { x: f64::NAN, y: 0.0 },
+        ]);
+        ls.close();
+        assert_eq!(ls.0.len(), 3);
+
+        // Ordinary open linestrings still close, and closing is idempotent.
+        let mut ls = LineString::new(vec![
+            coord! { x: 0.0, y: 0.0 },
+            coord! { x: 1.0, y: 0.0 },
+            coord! { x: 1.0, y: 1.0 },
+        ]);
+        ls.close();
+        ls.close();
+        assert_eq!(ls.0.len(), 4);
+        assert!(ls.is_closed());
     }
 
     #[test]
