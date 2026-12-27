@@ -10,8 +10,12 @@ use crate::{
 /// Every nonempty vertical cross-section is connected. It can be a point or
 /// a segment, including a vertical edge of the polygon.
 ///
-/// Both chains run from the same leftmost vertex to the same rightmost vertex.
-/// Vertices are ordered by increasing `x`, breaking ties by increasing `y`.
+/// Both chains run from the lexicographically smallest vertex (the lowest of the
+/// leftmost vertices) to the largest (the highest of the rightmost vertices).
+/// Vertices are ordered by increasing `x`, breaking ties by increasing `y`, so a
+/// vertical left edge belongs to the upper chain and a vertical right edge to the
+/// lower chain. For `POLYGON((0 0,4 0,4 4,2 2,0 4,0 0))` the upper chain is
+/// `LINESTRING(0 0,0 4,2 2,4 4)`.
 /// This ordering lets [`Intersects::intersects`] locate a point relative to
 /// the two chains by binary search in `O(log n)` time for `n` vertices.
 ///
@@ -58,13 +62,13 @@ impl<T: GeoNum> MonoPoly<T> {
         Self { top, bot, bounds }
     }
 
-    /// Borrows the upper chain.
+    /// Borrows the upper chain, ordered from left to right.
     #[must_use]
     pub fn top(&self) -> &LineString<T> {
         &self.top
     }
 
-    /// Borrows the lower chain.
+    /// Borrows the lower chain, ordered from left to right.
     #[must_use]
     pub fn bot(&self) -> &LineString<T> {
         &self.bot
