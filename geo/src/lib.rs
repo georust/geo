@@ -138,6 +138,7 @@
 //!
 //! ## Triangulation
 //!
+//! - **[`ConvexDecomposition`]**: Split a polygon into convex polygons. Requires the default-enabled `earcut` feature
 //! - **[`StitchTriangles`]**: Stitch adjacent triangles into polygons
 //! - **[`TriangulateEarcut`](triangulate_earcut)**: Triangulate polygons using the earcut algorithm. Requires the `earcut` feature, which is enabled by default
 //! - **[`TriangulateDelaunay`](triangulate_delaunay)**: Produce constrained or unconstrained Delaunay triangulations of polygons. Requires the `spade` feature, which is enabled by default

@@ -69,6 +69,12 @@ pub use convert::{Convert, TryConvert};
 pub mod convert_angle_unit;
 pub use convert_angle_unit::{ToDegrees, ToRadians};
 
+/// Decompose a polygon into convex polygons.
+#[cfg(feature = "earcut")]
+pub mod convex_decomposition;
+#[cfg(feature = "earcut")]
+pub use convex_decomposition::ConvexDecomposition;
+
 /// Calculate the convex hull of a `Geometry`.
 pub mod convex_hull;
 pub use convex_hull::ConvexHull;
