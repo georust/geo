@@ -12,6 +12,9 @@ edition = "2024"
 rust-version = "1.90"
 categories = ["science::geo"]
 
+[package.metadata.docs.rs]
+features = ["proj", "proj-sys/nobuild"]
+
 [features]
 default = ["earcut", "spade", "multithreading"]
 # deprecated spelling earcutr->earcut
@@ -36,6 +39,8 @@ geographiclib-rs = { version = "0.2.3", default-features = false }
 log = "0.4.11"
 num-traits = "0.2"
 proj = { version = "0.31.0", optional = true }
+# Match proj's binding dependency so docs.rs can skip the native build.
+proj-sys = { version = "0.27.0", optional = true }
 robust = "1.1.0"
 rstar = "0.14.0"
 serde = { version = "1.0", optional = true, features = ["derive"] }
