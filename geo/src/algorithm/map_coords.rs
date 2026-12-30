@@ -179,6 +179,39 @@ pub trait MapCoordsInPlace<T> {
 }
 
 //-----------------------//
+// Coord implementations //
+//-----------------------//
+
+impl<T: CoordNum, NT: CoordNum> MapCoords<T, NT> for Coord<T> {
+    type Output = Coord<NT>;
+
+    fn map_coords(&self, func: impl Fn(Coord<T>) -> Coord<NT> + Copy) -> Self::Output {
+        func(*self)
+    }
+
+    fn try_map_coords<E>(
+        &self,
+        func: impl Fn(Coord<T>) -> Result<Coord<NT>, E>,
+    ) -> Result<Self::Output, E> {
+        func(*self)
+    }
+}
+
+impl<T: CoordNum> MapCoordsInPlace<T> for Coord<T> {
+    fn map_coords_in_place(&mut self, func: impl Fn(Coord<T>) -> Coord<T>) {
+        *self = func(*self);
+    }
+
+    fn try_map_coords_in_place<E>(
+        &mut self,
+        func: impl Fn(Coord<T>) -> Result<Coord<T>, E>,
+    ) -> Result<(), E> {
+        *self = func(*self)?;
+        Ok(())
+    }
+}
+
+//-----------------------//
 // Point implementations //
 //-----------------------//
 
@@ -701,6 +734,60 @@ mod test {
         Coord, Geometry, GeometryCollection, Line, LineString, MultiLineString, MultiPoint,
         MultiPolygon, Point, Polygon, Rect, coord, polygon,
     };
+
+    #[test]
+    fn coord() {
+        let c = coord! { x: 10., y: 10. };
+        let new_c = c.map_coords(|Coord { x, y }| (x + 10., y + 100.).into());
+        assert_relative_eq!(new_c.x, 20.);
+        assert_relative_eq!(new_c.y, 110.);
+
+        let scaled: Coord<i32> =
+            c.map_coords(|Coord { x, y }| coord! { x: x as i32 * 2, y: y as i32 * 3 });
+        assert_eq!(scaled, coord! { x: 20, y: 30 });
+    }
+
+    #[test]
+    fn coord_try() {
+        let c = coord! { x: 10u32, y: 20u32 };
+        let ok = c
+            .try_map_coords(|Coord { x, y }| -> Result<_, &str> {
+                Ok(coord! {
+                    x: x.checked_add(5).ok_or("overflow")?,
+                    y: y.checked_mul(2).ok_or("overflow")?,
+                })
+            })
+            .unwrap();
+        assert_eq!(ok, coord! { x: 15u32, y: 40u32 });
+
+        let err: Result<Coord<u32>, &str> = c.try_map_coords(|_| Err("boom"));
+        assert_eq!(err, Err("boom"));
+    }
+
+    #[test]
+    fn coord_inplace() {
+        let mut c = coord! { x: 10f32, y: 10f32 };
+        c.map_coords_in_place(|Coord { x, y }| (x + 10., y + 100.).into());
+        assert_relative_eq!(c.x, 20.);
+        assert_relative_eq!(c.y, 110.);
+    }
+
+    #[test]
+    fn coord_try_inplace() {
+        let mut c = coord! { x: 10u32, y: 20u32 };
+        c.try_map_coords_in_place(|Coord { x, y }| -> Result<_, &str> {
+            Ok(coord! {
+                x: x.checked_add(1000).ok_or("overflow")?,
+                y: y.checked_mul(2).ok_or("overflow")?,
+            })
+        })
+        .unwrap();
+        assert_eq!(c, coord! { x: 1010u32, y: 40u32 });
+
+        let res = c.try_map_coords_in_place(|_| Err("boom"));
+        assert_eq!(res, Err("boom"));
+        assert_eq!(c, coord! { x: 1010u32, y: 40u32 });
+    }
 
     #[test]
     fn point() {
