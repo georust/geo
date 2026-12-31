@@ -270,7 +270,13 @@ macro_rules! impl_rstar_line {
         {
             fn distance_2(&self, point: &Point<T>) -> T {
                 let d = crate::private_utils::point_line_euclidean_distance(*point, *self);
-                d.powi(2)
+                // `RTree::nearest_neighbor` prunes on `AABB::min_max_dist_2`, which the rounded
+                // `d²` can exceed. `rstar` evaluates the squared endpoint distances with the same
+                // operations as that bound, and the smaller of the two never exceeds it. `rstar` 0.8
+                // is the exception: its bound has an extra subtraction, which can round down.
+                let start = ::$rstar::PointDistance::distance_2(&self.start_point(), point);
+                let end = ::$rstar::PointDistance::distance_2(&self.end_point(), point);
+                d.powi(2).min(start).min(end)
             }
         }
     };

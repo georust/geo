@@ -422,6 +422,111 @@ mod tests {
         assert_relative_eq!(25.999999999999996, l.distance_2(&Point::new(4.0, 10.0)));
     }
 
+    #[cfg(any(
+        feature = "rstar_0_9",
+        feature = "rstar_0_10",
+        feature = "rstar_0_11",
+        feature = "rstar_0_12",
+        feature = "rstar_0_13",
+        feature = "rstar_0_14"
+    ))]
+    macro_rules! test_rstar_distance_2_bound {
+        ($name:ident, $rstar:ident) => {
+            #[test]
+            fn $name() {
+                use $rstar::{Envelope, PointDistance, RTreeObject};
+
+                let origin = wkt!(POINT(0. 0.));
+
+                // The square of the rounded distance is 5.000000000000001.
+                let vertex_nearest = wkt!(LINE(1. 2.,1. 4.));
+                assert_eq!(vertex_nearest.distance_2(&origin), 5.);
+                assert_eq!(LineString::from(vertex_nearest).distance_2(&origin), 5.);
+
+                // The nearest point is inside the segment, so a special case for the endpoints does
+                // not apply. Computing cross²/length² instead also rounds above the bound.
+                let interior_nearest = wkt!(LINE(4.2 4.25,5.6025 2.864));
+                for line in [vertex_nearest, interior_nearest] {
+                    let bound = line.envelope().min_max_dist_2(&origin);
+                    assert!(line.distance_2(&origin) <= bound);
+                    assert!(LineString::from(line).distance_2(&origin) <= bound);
+                }
+
+                let one_coord = wkt!(LINESTRING(1. 2.));
+                assert_eq!(one_coord.distance_2(&origin), 5.);
+
+                let empty: LineString = wkt!(LINESTRING EMPTY);
+                assert_eq!(empty.distance_2(&origin), f64::INFINITY);
+                assert!(!empty.contains_point(&origin));
+
+                let on_line = wkt!(POINT(1. 3.));
+                assert!(vertex_nearest.contains_point(&on_line));
+                assert!(LineString::from(vertex_nearest).contains_point(&on_line));
+            }
+        };
+    }
+
+    #[cfg(feature = "rstar_0_9")]
+    test_rstar_distance_2_bound!(rstar_distance_2_bound_0_9, rstar_0_9);
+    #[cfg(feature = "rstar_0_10")]
+    test_rstar_distance_2_bound!(rstar_distance_2_bound_0_10, rstar_0_10);
+    #[cfg(feature = "rstar_0_11")]
+    test_rstar_distance_2_bound!(rstar_distance_2_bound_0_11, rstar_0_11);
+    #[cfg(feature = "rstar_0_12")]
+    test_rstar_distance_2_bound!(rstar_distance_2_bound_0_12, rstar_0_12);
+    #[cfg(feature = "rstar_0_13")]
+    test_rstar_distance_2_bound!(rstar_distance_2_bound_0_13, rstar_0_13);
+    #[cfg(feature = "rstar_0_14")]
+    test_rstar_distance_2_bound!(rstar_distance_2_bound_0_14, rstar_0_14);
+
+    #[cfg(feature = "rstar_0_14")]
+    #[test]
+    fn rstar_nearest_neighbor_where_a_vertex_is_nearest() {
+        use rstar_0_14::{RStarInsertionStrategy, RTree, RTreeParams};
+
+        // Small nodes give the three levels that the wrong result needs.
+        struct SmallNodes;
+        impl RTreeParams for SmallNodes {
+            const MIN_SIZE: usize = 2;
+            const MAX_SIZE: usize = 4;
+            const REINSERTION_COUNT: usize = 1;
+            type DefaultInsertionStrategy = RStarInsertionStrategy;
+        }
+
+        let line_strings = wkt!(MULTILINESTRING(
+            (-3. 6.,1. 4.),(-5. -2.,-4. -6.),(6. -1.,4. 1.),(4. -5.,-3. 0.),(0. -2.,1. -1.),
+            (-4. -6.,2. -3.),(0. 4.,3. 4.),(6. -4.,1. 3.),(-1. -4.,-6. -5.),(-2. 2.,-5. 2.),
+            (-5. 0.,-3. 0.),(5. 3.,2. 5.),(-2. 6.,5. -5.),(4. 5.,5. -5.),(-1. 4.,3. 6.),
+            (-5. -1.,-3. 1.),(0. 4.,-4. -3.),(3. 4.,-6. 1.),(-1. -2.,-2. -1.),(-4. -4.,-6. -4.)
+        ));
+        let origin = wkt!(POINT(0. 0.));
+
+        let lines = line_strings.iter().flat_map(LineString::lines).collect();
+        let tree = RTree::<Line, SmallNodes>::bulk_load_with_params(lines);
+        assert_eq!(
+            tree.nearest_neighbor(origin),
+            Some(&wkt! { LINE(0. -2.,1. -1.) })
+        );
+
+        let tree = RTree::<LineString, SmallNodes>::bulk_load_with_params(line_strings.0);
+        assert_eq!(
+            tree.nearest_neighbor(origin),
+            Some(&wkt! { LINESTRING(0. -2.,1. -1.) })
+        );
+    }
+
+    #[cfg(feature = "rstar_0_14")]
+    #[test]
+    fn rstar_nearest_neighbor_iter_with_an_empty_line_string() {
+        use rstar_0_14::RTree;
+
+        let empty = wkt!(LINESTRING EMPTY);
+        let line_string = wkt!(LINESTRING(1. 2.,1. 4.));
+        let tree = RTree::bulk_load(vec![empty.clone(), line_string.clone()]);
+        let neighbors: Vec<_> = tree.nearest_neighbor_iter(wkt!(POINT(0. 0.))).collect();
+        assert_eq!(neighbors, [&line_string, &empty]);
+    }
+
     #[test]
     fn test_rects() {
         let r = Rect::new(coord! { x: -1., y: -1. }, coord! { x: 1., y: 1. });

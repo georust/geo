@@ -572,12 +572,15 @@ macro_rules! impl_rstar_line_string {
             T: ::num_traits::Float + ::$rstar::RTreeNum,
         {
             fn distance_2(&self, point: &Point<T>) -> T {
-                let d = crate::private_utils::point_line_string_euclidean_distance(*point, self);
-                if d == T::zero() {
-                    d
-                } else {
-                    d.powi(2)
+                // No smaller than the distance to the empty envelope, as `rstar` requires.
+                if self.0.is_empty() {
+                    return T::infinity();
                 }
+                let d = crate::private_utils::point_line_string_euclidean_distance(*point, self);
+                // The upper bound on the result is explained in the impl for `Line`.
+                self.points()
+                    .map(|vertex| ::$rstar::PointDistance::distance_2(&vertex, point))
+                    .fold(d.powi(2), T::min)
             }
         }
     };
