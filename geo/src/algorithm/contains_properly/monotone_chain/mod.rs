@@ -1,5 +1,6 @@
 //! Implements `ContainsProperly` for [`MonotoneChain`] backed geometries
-//! Falls back to `ContainsProperly` if no monotone chain based implementation is available
+//!
+//! Both sides must be [`MonotoneChain`] backed.
 
 use crate::MonotoneChains;
 use crate::{GeoNum, Intersects};

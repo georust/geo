@@ -58,6 +58,15 @@ mod relate_operation;
 /// ```
 ///
 /// Note: `Relate` must not be called on geometries containing `NaN` coordinates.
+///
+/// # Performance Note
+///
+/// To relate many geometries to the same geometry, use [`PreparedGeometry`]. For a single predicate, the trait for that
+/// predicate can be faster: see [`Intersects`] and [`ContainsProperly`].
+///
+/// [`PreparedGeometry`]: crate::indexed::PreparedGeometry
+/// [`Intersects`]: crate::Intersects
+/// [`ContainsProperly`]: crate::ContainsProperly
 pub trait Relate<F: GeoFloat>: BoundingRect<F> + HasDimensions {
     /// Returns a noded topology graph for the geometry.
     ///

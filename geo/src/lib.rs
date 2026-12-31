@@ -209,6 +209,10 @@
 //! - provides fast [`ContainsProperly`] methods between themselves and [`Intersects`] with other geometries
 //! - see [`monotone_chain`] for deeper explanation on the concepts behind this
 //!
+//! ## Monotone polygon subdivision
+//! - **[`MonotonicPolygons`]**: A [`Polygon`] or [`MultiPolygon`] divided into monotone polygons for fast point-in-polygon
+//!   queries. Build it once and reuse it across many [`Intersects`] checks against [`Coord`]. Points on the boundary intersect.
+//!
 //! ## Interval-tree backed MultiPolygon
 //! - **[`IntervalTreeMultiPolygon`](indexed::IntervalTreeMultiPolygon)**: A [`MultiPolygon`] backed by
 //!   a y-axis [interval tree] for fast point-in-polygon containment queries. Build the index once from

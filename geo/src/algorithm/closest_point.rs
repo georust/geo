@@ -24,6 +24,27 @@ use std::iter;
 /// let closest = horizontal_line.closest_point(&p);
 /// assert_eq!(closest, Closest::SinglePoint(Point::new(0.0, 0.0)));
 /// ```
+///
+/// # Performance Note
+///
+/// To find the closest point on the same `LineString` or `MultiLineString` to many points, store its segments in an [`RTree`]:
+///
+/// ```
+/// use geo::{wkt, Closest, ClosestPoint, LinesIter};
+/// use rstar::RTree;
+///
+/// let line_string = wkt!(LINESTRING(0.0 0.0,10.0 0.0,10.0 10.0));
+/// let segments = RTree::bulk_load(line_string.lines_iter().collect());
+///
+/// let point = wkt!(POINT(4.0 1.0));
+/// let nearest = segments.nearest_neighbor(point).unwrap();
+/// assert_eq!(nearest.closest_point(&point), Closest::SinglePoint(wkt!(POINT(4.0 0.0))));
+/// ```
+///
+/// This also works for the boundary of a `Polygon`, but a point inside the polygon gives the closest boundary point, not
+/// [`Closest::Intersection`].
+///
+/// [`RTree`]: rstar::RTree
 pub trait ClosestPoint<F: GeoFloat, Rhs = Point<F>> {
     /// Find the closest point between `self` and `p`.
     fn closest_point(&self, p: &Rhs) -> Closest<F>;

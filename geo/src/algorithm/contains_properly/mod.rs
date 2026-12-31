@@ -37,9 +37,21 @@
 ///
 /// # Performance Note
 ///
-/// Much of this trait is currently implemented by delegating to the [`Relate`](crate::algorithm::Relate) trait - see
-/// [`IntersectionMatrix::is_contains_properly`](crate::algorithm::relate::IntersectionMatrix::is_contains_properly);
-/// `ContainsProperly` is faster when checking between `Polygon` and `MultiPolygon` when inputs are smaller than about 650 vertices, otherwise use [`Relate::relate().is_contains_properly`](crate::algorithm::relate::IntersectionMatrix::is_contains_properly).
+/// For `Polygon` and `MultiPolygon` inputs with more than a few hundred vertices, or to check many of them against the same
+/// geometry, use [`MonotoneChainPolygon`] and [`MonotoneChainMultiPolygon`]. Both geometries must be monotone chain types.
+///
+/// To check many points against the same `Polygon` or `MultiPolygon`, use [`IntervalTreeMultiPolygon`] and its `contains`
+/// method, which gives the same result for points.
+///
+/// Most other combinations delegate to the [`Relate`] trait – see [`IntersectionMatrix::is_contains_properly`]. To check many
+/// of them against the same geometry, use [`PreparedGeometry`] and `prepared.relate(&other).is_contains_properly()`.
+///
+/// [`MonotoneChainPolygon`]: crate::MonotoneChainPolygon
+/// [`MonotoneChainMultiPolygon`]: crate::MonotoneChainMultiPolygon
+/// [`IntervalTreeMultiPolygon`]: crate::indexed::IntervalTreeMultiPolygon
+/// [`Relate`]: crate::Relate
+/// [`IntersectionMatrix::is_contains_properly`]: crate::relate::IntersectionMatrix::is_contains_properly
+/// [`PreparedGeometry`]: crate::indexed::PreparedGeometry
 pub trait ContainsProperly<Rhs = Self> {
     fn contains_properly(&self, rhs: &Rhs) -> bool;
 }

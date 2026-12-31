@@ -1,7 +1,6 @@
 //! Implements `Intersects` for MonotoneChain Geometry types
 //!
-//! Has optimized implementations when both sides are [`MonotoneChain`] backed
-//! Falls back to base geometry when [`MonotoneChain`] is not supported on one side
+//! Both sides must be [`MonotoneChain`] backed. A single [`MonotoneChain`] also intersects a `Coord` or a `Line`.
 
 // `Geom` intersects `MonotoneChain` and `MonotoneChainSegment` requires adding a lifetime to the macro
 // duplicated from `intersects/mod.rs` but with additional lifetime generic
