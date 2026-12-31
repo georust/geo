@@ -1,7 +1,9 @@
 use std::cmp::Ordering;
 
+use geo_types::private_utils::{RingPosition, ring_position};
+
 use crate::geometry::*;
-use crate::intersects::{point_in_rect, value_in_between};
+use crate::intersects::point_in_rect;
 use crate::kernels::*;
 use crate::{BoundingRect, HasDimensions, Intersects};
 use crate::{GeoNum, GeometryCow};
@@ -402,55 +404,12 @@ where
 {
     debug_assert!(linestring.is_closed());
 
-    // LineString without points
-    if linestring.0.is_empty() {
-        return CoordPos::Outside;
-    }
-    if linestring.0.len() == 1 {
-        // If LineString has one point, it will not generate
-        // any lines.  So, we handle this edge case separately.
-        return if coord == linestring.0[0] {
-            CoordPos::OnBoundary
-        } else {
-            CoordPos::Outside
-        };
-    }
-
-    // Use winding number algorithm with on boundary short-cicuit
-    // See: https://en.wikipedia.org/wiki/Point_in_polygon#Winding_number_algorithm
-    let mut winding_number = 0;
-    for line in linestring.lines() {
-        // Edge Crossing Rules:
-        //   1. an upward edge includes its starting endpoint, and excludes its final endpoint;
-        //   2. a downward edge excludes its starting endpoint, and includes its final endpoint;
-        //   3. horizontal edges are excluded
-        //   4. the edge-ray intersection point must be strictly right of the coord.
-        if line.start.y <= coord.y {
-            if line.end.y >= coord.y {
-                let o = T::Ker::orient2d(line.start, line.end, coord);
-                if o == Orientation::CounterClockwise && line.end.y != coord.y {
-                    winding_number += 1
-                } else if o == Orientation::Collinear
-                    && value_in_between(coord.x, line.start.x, line.end.x)
-                {
-                    return CoordPos::OnBoundary;
-                }
-            };
-        } else if line.end.y <= coord.y {
-            let o = T::Ker::orient2d(line.start, line.end, coord);
-            if o == Orientation::Clockwise {
-                winding_number -= 1
-            } else if o == Orientation::Collinear
-                && value_in_between(coord.x, line.start.x, line.end.x)
-            {
-                return CoordPos::OnBoundary;
-            }
-        }
-    }
-    if winding_number == 0 {
-        CoordPos::Outside
-    } else {
-        CoordPos::Inside
+    match ring_position(coord, &linestring.0, |p, q, r| {
+        T::Ker::orient2d(p, q, r).as_ordering().reverse()
+    }) {
+        RingPosition::OnBoundary => CoordPos::OnBoundary,
+        RingPosition::Inside => CoordPos::Inside,
+        RingPosition::Outside => CoordPos::Outside,
     }
 }
 

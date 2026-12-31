@@ -74,29 +74,7 @@ mod polygon;
 mod rect;
 mod triangle;
 
-// Helper function to check value lies between min and max.
-// Only makes sense if min <= max (or always false)
-#[inline]
-fn value_in_range<T>(value: T, min: T, max: T) -> bool
-where
-    T: std::cmp::PartialOrd,
-{
-    value >= min && value <= max
-}
-
-// Helper function to check value lies between two bounds,
-// where the ordering of the bounds is not known
-#[inline]
-pub(crate) fn value_in_between<T>(value: T, bound_1: T, bound_2: T) -> bool
-where
-    T: std::cmp::PartialOrd,
-{
-    if bound_1 < bound_2 {
-        value_in_range(value, bound_1, bound_2)
-    } else {
-        value_in_range(value, bound_2, bound_1)
-    }
-}
+pub(crate) use geo_types::private_utils::value_in_between;
 
 // Helper function to check point lies inside rect given by
 // bounds.  The first bound need not be min.
