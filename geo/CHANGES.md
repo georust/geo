@@ -6,6 +6,7 @@
   - <https://github.com/georust/geo/issues/1657>
 - FIX: `triangle_winding_order` uses the robust orientation predicate, so it agrees with `Winding::winding_order`. It used to return `Some(Clockwise)` for some degenerate triangles, such as one with two identical vertices, and could get the winding of a nearly collinear triangle wrong.
   - <https://github.com/georust/geo/issues/1608>
+- FIX: `Triangle::intersects` is correct for a degenerate triangle and a `Coord`, `Point`, `MultiPoint` or `Polygon`. A triangle with collinear vertices used to intersect any point on the line through them, and one with three identical vertices used to intersect any point.
 
 ## 0.34.0 - 2026-11.24
 

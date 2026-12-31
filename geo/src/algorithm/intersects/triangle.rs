@@ -10,6 +10,11 @@ where
             .to_lines()
             .map(|l| T::Ker::orient2d(l.start, l.end, *rhs));
 
+        // The triangle is degenerate, and `rhs` can be on its line but outside it.
+        if orientations == [Orientation::Collinear; 3] {
+            return self.bounding_rect().intersects(rhs);
+        }
+
         orientations.sort();
 
         !orientations
@@ -86,6 +91,55 @@ where
 }
 
 #[cfg(test)]
+mod test_coord {
+    use super::*;
+
+    fn assert_intersects_only(triangle: Triangle, inside: &[Point], outside: &[Point]) {
+        for point in inside {
+            assert!(triangle.intersects(point), "{triangle:?} {point:?}");
+        }
+        for point in outside {
+            assert!(!triangle.intersects(point), "{triangle:?} {point:?}");
+        }
+    }
+
+    #[test]
+    fn test_collinear_vertices() {
+        assert_intersects_only(
+            wkt!(TRIANGLE(0. 0.,4. 4.,2. 2.)),
+            &[wkt!(POINT(0. 0.)), wkt!(POINT(3. 3.)), wkt!(POINT(4. 4.))],
+            &[
+                wkt!(POINT(-1. - 1.)),
+                wkt!(POINT(5. 5.)),
+                wkt!(POINT(3. 2.)),
+            ],
+        );
+    }
+
+    #[test]
+    fn test_repeated_vertex() {
+        assert_intersects_only(
+            wkt!(TRIANGLE(0. 0.,0. 0.,4. 4.)),
+            &[wkt!(POINT(0. 0.)), wkt!(POINT(3. 3.)), wkt!(POINT(4. 4.))],
+            &[
+                wkt!(POINT(-1. - 1.)),
+                wkt!(POINT(5. 5.)),
+                wkt!(POINT(3. 2.)),
+            ],
+        );
+    }
+
+    #[test]
+    fn test_identical_vertices() {
+        assert_intersects_only(
+            wkt!(TRIANGLE(1. 1.,1. 1.,1. 1.)),
+            &[wkt!(POINT(1. 1.))],
+            &[wkt!(POINT(1. 2.)), wkt!(POINT(100. - 7.))],
+        );
+    }
+}
+
+#[cfg(test)]
 mod test_polygon {
     use super::*;
 
@@ -93,6 +147,14 @@ mod test_polygon {
     fn test_disjoint() {
         let triangle = Triangle::from([(0., 0.), (10., 0.), (10., 10.)]);
         let polygon: Polygon<f64> = Rect::new((11, 11), (12, 12)).to_polygon().convert();
+        assert!(!triangle.intersects(&polygon));
+    }
+
+    // The first corner of the polygon is on the line through the triangle.
+    #[test]
+    fn test_disjoint_collinear_vertices() {
+        let triangle = wkt!(TRIANGLE(0. 0.,4. 4.,2. 2.));
+        let polygon = wkt!(POLYGON((10. 10.,1. -5.,10. -5.,10. 10.)));
         assert!(!triangle.intersects(&polygon));
     }
 
