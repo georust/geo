@@ -3,6 +3,8 @@
 // hidden module is public so the geo crate can reuse these algorithms to
 // prevent duplication. These functions are _not_ meant for public consumption.
 
+use core::cmp::Ordering;
+
 use crate::{Coord, CoordFloat, CoordNum, Line, LineString, Point, Rect};
 
 pub fn line_string_bounding_rect<T>(line_string: &LineString<T>) -> Option<Rect<T>>
@@ -252,6 +254,92 @@ where
         && coord.x < rect.max().x
         && coord.y > rect.min().y
         && coord.y < rect.max().y
+}
+
+// Helper function to check value lies between min and max.
+// Only makes sense if min <= max (or always false)
+#[inline]
+fn value_in_range<T>(value: T, min: T, max: T) -> bool
+where
+    T: PartialOrd,
+{
+    value >= min && value <= max
+}
+
+// Helper function to check value lies between two bounds,
+// where the ordering of the bounds is not known
+#[inline]
+pub fn value_in_between<T>(value: T, bound_1: T, bound_2: T) -> bool
+where
+    T: PartialOrd,
+{
+    if bound_1 < bound_2 {
+        value_in_range(value, bound_1, bound_2)
+    } else {
+        value_in_range(value, bound_2, bound_1)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RingPosition {
+    OnBoundary,
+    Inside,
+    Outside,
+}
+
+/// The position of `coord` relative to the closed `ring`.
+///
+/// `orient2d(p, q, r)` is `Greater` where `r` is to the left of the line from `p` to `q`,
+/// `Less` where it is to the right, and `Equal` where the three are collinear.
+pub fn ring_position<T>(
+    coord: Coord<T>,
+    ring: &[Coord<T>],
+    orient2d: impl Fn(Coord<T>, Coord<T>, Coord<T>) -> Ordering,
+) -> RingPosition
+where
+    T: CoordNum,
+{
+    match ring {
+        [] => return RingPosition::Outside,
+        // A ring with one coord has no segments.
+        [only] if *only == coord => return RingPosition::OnBoundary,
+        [_] => return RingPosition::Outside,
+        _ => {}
+    }
+
+    // Use winding number algorithm with an early exit on the boundary
+    // See: https://en.wikipedia.org/wiki/Point_in_polygon#Winding_number_algorithm
+    let mut winding_number = 0;
+    for segment in ring.windows(2) {
+        let (start, end) = (segment[0], segment[1]);
+        // Edge Crossing Rules:
+        //   1. an upward edge includes its starting endpoint, and excludes its final endpoint;
+        //   2. a downward edge excludes its starting endpoint, and includes its final endpoint;
+        //   3. horizontal edges are excluded
+        //   4. the edge-ray intersection point must be strictly right of the coord.
+        if start.y <= coord.y {
+            if end.y >= coord.y {
+                let o = orient2d(start, end, coord);
+                if o == Ordering::Greater && end.y != coord.y {
+                    winding_number += 1
+                } else if o == Ordering::Equal && value_in_between(coord.x, start.x, end.x) {
+                    return RingPosition::OnBoundary;
+                }
+            };
+        } else if end.y <= coord.y {
+            let o = orient2d(start, end, coord);
+            if o == Ordering::Less {
+                winding_number -= 1
+            } else if o == Ordering::Equal && value_in_between(coord.x, start.x, end.x) {
+                return RingPosition::OnBoundary;
+            }
+        }
+    }
+    if winding_number == 0 {
+        RingPosition::Outside
+    } else {
+        RingPosition::Inside
+    }
 }
 
 #[cfg(test)]
