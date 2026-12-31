@@ -200,13 +200,19 @@
 //!
 //! # Indexed Geometries
 //!
+//! ## R*-tree backed geometries
+//! - **[`PreparedGeometry`]**: A geometry stored with an R\*-tree of its segments. Build it once and
+//!   reuse it across many [`Relate`] operations against the same geometry. The predicates are methods on the resulting
+//!   [`IntersectionMatrix`](relate::IntersectionMatrix), e.g. `prepared.relate(&other).is_contains()`.
+//!
 //! ## Monotone Chain backed geometries
 //! - **[`MonotoneChainLineString`]**: A [`LineString`] backed by [`MonotoneChain`]
 //! - **[`MonotoneChainMultiLineString`]**: A [`MultiLineString`] backed by [`MonotoneChain`]
 //! - **[`MonotoneChainPolygon`]**: A [`Polygon`] backed by [`MonotoneChain`]
 //! - **[`MonotoneChainMultiPolygon`]**: A [`MultiPolygon`] backed by [`MonotoneChain`]
 //! - **[`MonotoneChainGeometry`]**: An enumeration of all monotone chain-backed geometry types
-//! - provides fast [`ContainsProperly`] methods between themselves and [`Intersects`] with other geometries
+//! - provides fast [`Intersects`] methods between monotone chain-backed geometries, and fast [`ContainsProperly`] methods
+//!   between [`MonotoneChainPolygon`] and [`MonotoneChainMultiPolygon`]. Both geometries must be backed by monotone chains
 //! - see [`monotone_chain`] for deeper explanation on the concepts behind this
 //!
 //! ## Interval-tree backed MultiPolygon
@@ -220,10 +226,14 @@
 //!
 //! # Spatial Indexing
 //!
-//! `geo` geometries ([`Point`], [`Line`], [`LineString`], [`Polygon`], [`MultiPolygon`]) can be used with the [rstar](https://docs.rs/rstar/0.12.0/rstar/struct.RTree.html#usage)
-//! R*-tree crate for fast distance and nearest-neighbour queries. Multi- geometries can be added to the tree by iterating over
-//! their members and adding them. Note in particular the availability of the [`bulk_load`](https://docs.rs/rstar/0.12.0/rstar/struct.RTree.html#method.bulk_load)
-//! method and [`GeomWithData`](https://docs.rs/rstar/0.12.0/rstar/primitives/struct.GeomWithData.html) struct.
+//! `geo` geometries can be stored in an R\*-tree from the [rstar] crate:
+//!
+//! - [`Point`], [`Coord`], [`Line`], [`LineString`] and [`Rect`] support bounding box, distance and nearest-neighbour queries.
+//! - [`Triangle`], [`Polygon`] and [`MultiPolygon`] support bounding box queries only. To find the polygon edge nearest to a
+//!   point, index the polygon's segments, which [`LinesIter`] provides.
+//!
+//! Add the members of other Multi- geometries to the tree individually. Note in particular the availability of the
+//! [`bulk_load`](rstar::RTree::bulk_load) method and [`GeomWithData`](rstar::primitives::GeomWithData) struct.
 //!
 //! For point-only data, the [`BallTree`] provides an alternative spatial index with nearest-neighbour,
 //! k-nearest-neighbours, and radius search queries. Construct one via [`BallTree::new`] (wrapping
