@@ -6,8 +6,13 @@ use num_traits::Signed;
 use wkt::{ToWkt, TryFromWkt};
 
 use crate::{
-    GeoFloat, GeoNum, Relate, area::twice_signed_ring_area, coordinate_position::CoordPos,
-    dimensions::Dimensions, monotone::monotone_subdivision,
+    BoundingRect, GeoFloat, GeoNum, Intersects, MultiPolygon, Relate,
+    area::twice_signed_ring_area,
+    coord,
+    coordinate_position::CoordPos,
+    dimensions::Dimensions,
+    monotone::{MonotonicPolygons, monotone_subdivision},
+    wkt,
 };
 
 pub(super) fn init_log() {
@@ -111,4 +116,58 @@ fn test_tangent() {
     let input = "POLYGON ((60 60, 60 200, 240 200, 240 60, 60 60), 
     (60 140, 110 170, 110 100, 80 100, 60 140))";
     check_monotone_subdivision::<f64>(input);
+}
+
+/// Compares `MonotonicPolygons` with `MultiPolygon` on a half-unit grid that covers the bounds and
+/// a margin of one unit, so the queries include every vertex and points above and below it.
+fn check_grid_queries(input: MultiPolygon) {
+    let monotonic = MonotonicPolygons::from(input.clone());
+    let bounds = input.bounding_rect().unwrap();
+    let steps = |min: f64, max: f64| {
+        let n = ((max - min) * 2.) as i32 + 4;
+        (0..=n).map(move |i| min - 1. + f64::from(i) / 2.)
+    };
+    for x in steps(bounds.min().x, bounds.max().x) {
+        for y in steps(bounds.min().y, bounds.max().y) {
+            let coord = coord! { x: x, y: y };
+            let expected = input.intersects(&coord);
+            assert_eq!(
+                monotonic.intersects(&coord),
+                expected,
+                "{coord:?} in {input:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn query_boundary_on_second_vertical_edge() {
+    let u_shape = wkt!(POLYGON((0. 0.,10. 0.,10. 10.,6. 10.,6. 5.,4. 5.,4. 10.,0. 10.,0. 0.)));
+    let monotonic = MonotonicPolygons::from(u_shape.clone());
+    assert!(monotonic.intersects(&wkt!(POINT(6. 7.5)).0));
+    assert!(monotonic.intersects(&wkt!(POINT(6. 10.)).0));
+    check_grid_queries(u_shape.into());
+}
+
+#[test]
+fn query_exterior_in_line_with_vertical_edge() {
+    let exterior_above = wkt!(POLYGON((0. 0.,2. 6.,0. 1.,0. 0.)));
+    let monotonic = MonotonicPolygons::from(exterior_above.clone());
+    assert!(!monotonic.intersects(&wkt!(POINT(0. 1.5)).0));
+    assert!(!monotonic.intersects(&wkt!(POINT(-0. 1.5)).0));
+    assert!(monotonic.intersects(&wkt!(POINT(-0. 0.5)).0));
+    check_grid_queries(exterior_above.into());
+
+    let exterior_below = wkt!(POLYGON((0. 5.,2. 0.,0. 6.,0. 5.)));
+    let monotonic = MonotonicPolygons::from(exterior_below.clone());
+    assert!(!monotonic.intersects(&wkt!(POINT(0. 4.5)).0));
+    check_grid_queries(exterior_below.into());
+}
+
+#[test]
+fn query_polygon_with_hole() {
+    check_grid_queries(wkt!(MULTIPOLYGON((
+        (0. 0.,8. 0.,8. 8.,0. 8.,0. 0.),
+        (2. 2.,2. 6.,6. 6.,6. 2.,2. 2.)
+    ))));
 }

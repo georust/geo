@@ -6,6 +6,8 @@
   - <https://github.com/georust/geo/issues/1657>
 - FIX: `triangle_winding_order` uses the robust orientation predicate, so it agrees with `Winding::winding_order`. It used to return `Some(Clockwise)` for some degenerate triangles, such as one with two identical vertices, and could get the winding of a nearly collinear triangle wrong.
   - <https://github.com/georust/geo/issues/1608>
+- FIX: `MonotonicPolygons` and `MonoPoly` queries at the x coordinate of a vertex are now correct. Previously, they could miss a point on the boundary, or report a point above or below a vertical edge as intersecting.
+- DEPRECATED: `MonoPoly::bounding_segment`; use `Intersects<Coord>` or `CoordinatePosition` to query a point, or `MonoPoly::top` and `MonoPoly::bot` for the chains.
 
 ## 0.34.0 - 2026-11.24
 

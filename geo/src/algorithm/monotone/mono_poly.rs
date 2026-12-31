@@ -78,6 +78,10 @@ impl<T: GeoNum> MonoPoly<T> {
     /// to the Y-axis at the given x-coordinate.  Ties are broken by picking the
     /// segment with lower index, i.e. the segment closer to the start of the
     /// chains.
+    #[deprecated(
+        since = "0.34.1",
+        note = "Where x is the x of a vertex, the segments may not be the ones that bound a given point. Use `Intersects<Coord>` or `CoordinatePosition` to query a point, or `top` and `bot` for the chains."
+    )]
     pub fn bounding_segment(&self, x: T) -> Option<(Line<T>, Line<T>)> {
         // binary search for the segment that contains the x coordinate.
         let tl_idx = self.top.0.partition_point(|c| c.x < x);
@@ -118,6 +122,23 @@ impl<T: GeoNum> MonoPoly<T> {
     }
 }
 
+/// The segment of a chain whose end points enclose `coord` in lexicographic order.
+///
+/// Where `coord` has the same x as a vertex, a search on x alone can return a segment that does not
+/// contain `coord`, or a vertical segment that is above or below it.
+fn segment_at<T: GeoNum>(chain: &LineString<T>, coord: Coord<T>) -> Option<Line<T>> {
+    let chain = &chain.0;
+    // Faster than one search that compares both coordinates.
+    let mut end = chain.partition_point(|c| c.x < coord.x);
+    if chain.get(end)?.x == coord.x {
+        end += chain[end..].partition_point(|c| c.x == coord.x && c.y < coord.y);
+    }
+    if end == 0 {
+        return (chain[0] == coord).then(|| Line::new(chain[0], chain[1]));
+    }
+    Some(Line::new(chain[end - 1], *chain.get(end)?))
+}
+
 impl<T: GeoNum> CoordinatePosition for MonoPoly<T> {
     type Scalar = T;
 
@@ -130,9 +151,8 @@ impl<T: GeoNum> CoordinatePosition for MonoPoly<T> {
         if !self.bounds.intersects(coord) {
             return;
         }
-        let (top, bot) = if let Some(t) = self.bounding_segment(coord.x) {
-            t
-        } else {
+        let (Some(top), Some(bot)) = (segment_at(&self.top, *coord), segment_at(&self.bot, *coord))
+        else {
             return;
         };
 
