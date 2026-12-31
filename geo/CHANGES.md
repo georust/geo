@@ -6,6 +6,8 @@
   - <https://github.com/georust/geo/issues/1657>
 - FIX: `triangle_winding_order` uses the robust orientation predicate, so it agrees with `Winding::winding_order`. It used to return `Some(Clockwise)` for some degenerate triangles, such as one with two identical vertices, and could get the winding of a nearly collinear triangle wrong.
   - <https://github.com/georust/geo/issues/1608>
+- FIX: `coordinate_position` no longer returns `CoordPos::Outside` for a coordinate on an even number of boundaries. A coordinate where polygons in a `MultiPolygon` or `GeometryCollection` touch is `OnBoundary`, and one shared by an even number of line ends is `Inside`. A coordinate on a degenerate `Triangle` is `OnBoundary`.
+- FIX: A `Triangle` in a `GeometryCollection` no longer hides that a coordinate is inside an earlier member. This also affected `Relate`.
 
 ## 0.34.0 - 2026-11.24
 
