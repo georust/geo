@@ -1,11 +1,12 @@
 use std::{cmp::Ordering, ops::ControlFlow};
 
-use geo_types::{Coord, Line, MultiPolygon};
+use geo_types::{Coord, Line, LineString, MultiPolygon};
 use sif_itree::ITree;
 
 use crate::algorithm::kernels::Kernel;
 use crate::coordinate_position::CoordPos;
 use crate::intersects::value_in_between;
+use crate::winding_order::{Winding, WindingOrder};
 use crate::{GeoNum, LinesIter, Orientation};
 
 /// A Y-coordinate wrapper that implements `Ord` for use in the interval tree.
@@ -100,15 +101,14 @@ pub struct IntervalTreeMultiPolygon<T: GeoNum> {
 
 impl<T: GeoNum> IntervalTreeMultiPolygon<T> {
     pub fn new(mp: &MultiPolygon<T>) -> Self {
-        // Chain all exterior and interior line segments from all polygons
+        // `containment` sums the winding of all rings, so a hole must be wound opposite to its shell
         let segments =
             mp.0.iter()
                 .flat_map(|polygon| {
-                    polygon.exterior().lines_iter().chain(
-                        polygon
-                            .interiors()
-                            .iter()
-                            .flat_map(|interior| interior.lines_iter()),
+                    Self::wound_lines(polygon.exterior(), WindingOrder::CounterClockwise).chain(
+                        polygon.interiors().iter().flat_map(|interior| {
+                            Self::wound_lines(interior, WindingOrder::Clockwise)
+                        }),
                     )
                 })
                 .map(|line| Self::create_segment(line));
@@ -116,6 +116,23 @@ impl<T: GeoNum> IntervalTreeMultiPolygon<T> {
         Self {
             y_interval_tree: ITree::new(segments),
         }
+    }
+
+    /// The segments of `ring`, reversed if it isn't already wound in `winding_order`.
+    fn wound_lines(
+        ring: &LineString<T>,
+        winding_order: WindingOrder,
+    ) -> impl Iterator<Item = Line<T>> + '_ {
+        let reverse = ring
+            .winding_order()
+            .is_some_and(|current| current != winding_order);
+        ring.lines_iter().map(move |line| {
+            if reverse {
+                Line::new(line.end, line.start)
+            } else {
+                line
+            }
+        })
     }
 
     fn create_segment(line: Line<T>) -> sif_itree::Item<YValue<T>, YIntervalSegment<T>> {
