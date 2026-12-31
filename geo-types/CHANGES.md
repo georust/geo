@@ -1,5 +1,11 @@
 # Changes
 
+## Unreleased
+
+- Fix `RTree::nearest_neighbor` returning an element other than the nearest for `Line` and `LineString`. Rounding could put `PointDistance::distance_2` above the bound that `rstar` prunes on. With `rstar` 0.8 the result can still be wrong for any element type, because the bound itself can round down.
+- Fix the `rstar` distance from a point to a `LineString` with one coordinate, which was infinite.
+- Fix the `rstar` distance from a point to an empty `LineString`, which was zero, so `RTree::nearest_neighbor_iter` returned empty elements first. It is now infinite.
+
 ## 0.7.21 - 2026-11-24
 - Add support for `rstar` 0.14 via the `rstar_0_14` feature, alongside the existing `rstar` versions.
 - Fix the `rstar` envelope of an empty `LineString` (and so of a `Polygon` with an empty exterior, and any `MultiPolygon` containing one) covering the whole plane. It is now `AABB::new_empty()`, so empty geometries no longer match every envelope query.
