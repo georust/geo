@@ -5,7 +5,7 @@
 
 use core::cmp::Ordering;
 
-use crate::{Coord, CoordFloat, CoordNum, Line, LineString, Point, Polygon, Rect};
+use crate::{Coord, CoordFloat, CoordNum, Line, LineString, Point, Polygon, Rect, Triangle};
 
 pub fn line_string_bounding_rect<T>(line_string: &LineString<T>) -> Option<Rect<T>>
 where
@@ -383,6 +383,30 @@ where
     core::iter::once(polygon.exterior())
         .chain(polygon.interiors())
         .flat_map(|ring| ring.lines())
+        .map(|line| line_segment_distance(point.0, line.start, line.end))
+        .fold(T::infinity(), T::min)
+}
+
+/// Whether `coord` is in the interior or on the boundary of `triangle`.
+pub(crate) fn triangle_intersects_coord<T>(triangle: &Triangle<T>, coord: Coord<T>) -> bool
+where
+    T: CoordFloat,
+{
+    let [v1, v2, v3] = triangle.to_array();
+    ring_position(coord, &[v1, v2, v3, v1], robust_orient2d) != RingPosition::Outside
+}
+
+/// The distance from `point` to `triangle`, which is zero inside the triangle.
+pub(crate) fn point_triangle_euclidean_distance<T>(point: Point<T>, triangle: &Triangle<T>) -> T
+where
+    T: CoordFloat,
+{
+    if triangle_intersects_coord(triangle, point.0) {
+        return T::zero();
+    }
+    triangle
+        .to_lines()
+        .into_iter()
         .map(|line| line_segment_distance(point.0, line.start, line.end))
         .fold(T::infinity(), T::min)
 }

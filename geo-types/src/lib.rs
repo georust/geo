@@ -622,6 +622,69 @@ mod tests {
         );
     }
 
+    #[cfg(any(
+        feature = "rstar_0_8",
+        feature = "rstar_0_9",
+        feature = "rstar_0_10",
+        feature = "rstar_0_11",
+        feature = "rstar_0_12",
+        feature = "rstar_0_13",
+        feature = "rstar_0_14"
+    ))]
+    macro_rules! test_rstar_triangle_distance {
+        ($name:ident, $rstar:ident) => {
+            #[test]
+            fn $name() {
+                use $rstar::PointDistance;
+
+                let ccw = wkt!(TRIANGLE(0. 0.,8. 0.,0. 6.));
+                // `wkt!` normalises the winding.
+                let [v1, v2, v3] = ccw.to_array();
+                let cw = Triangle::unchecked_winding(v3, v2, v1);
+                for (point, expected) in [
+                    // Interior
+                    (wkt!(POINT(1. 1.)), 0.),
+                    // Edge
+                    (wkt!(POINT(4. 3.)), 0.),
+                    // Vertex
+                    (wkt!(POINT(8. 0.)), 0.),
+                    // Outside: an edge is nearest
+                    (wkt!(POINT(7. 7.)), 25.),
+                    // Outside: a vertex is nearest
+                    (wkt!(POINT(-1. -2.)), 5.),
+                ] {
+                    for triangle in [ccw, cw] {
+                        assert_relative_eq!(triangle.distance_2(&point), expected);
+                        assert_eq!(triangle.contains_point(&point), expected == 0.);
+                    }
+                }
+
+                // The square of the rounded distance is 5.000000000000001.
+                let vertex_nearest = wkt!(TRIANGLE(1. 2.,3. 4.,1. 4.));
+                assert_eq!(vertex_nearest.distance_2(&wkt!(POINT(0. 0.))), 5.);
+
+                let collinear = wkt!(TRIANGLE(0. 0.,2. 0.,4. 0.));
+                assert!(collinear.contains_point(&wkt!(POINT(3. 0.))));
+                assert_eq!(collinear.distance_2(&wkt!(POINT(6. 0.))), 4.);
+            }
+        };
+    }
+
+    #[cfg(feature = "rstar_0_8")]
+    test_rstar_triangle_distance!(rstar_triangle_distance_0_8, rstar_0_8);
+    #[cfg(feature = "rstar_0_9")]
+    test_rstar_triangle_distance!(rstar_triangle_distance_0_9, rstar_0_9);
+    #[cfg(feature = "rstar_0_10")]
+    test_rstar_triangle_distance!(rstar_triangle_distance_0_10, rstar_0_10);
+    #[cfg(feature = "rstar_0_11")]
+    test_rstar_triangle_distance!(rstar_triangle_distance_0_11, rstar_0_11);
+    #[cfg(feature = "rstar_0_12")]
+    test_rstar_triangle_distance!(rstar_triangle_distance_0_12, rstar_0_12);
+    #[cfg(feature = "rstar_0_13")]
+    test_rstar_triangle_distance!(rstar_triangle_distance_0_13, rstar_0_13);
+    #[cfg(feature = "rstar_0_14")]
+    test_rstar_triangle_distance!(rstar_triangle_distance_0_14, rstar_0_14);
+
     #[test]
     fn test_rects() {
         let r = Rect::new(coord! { x: -1., y: -1. }, coord! { x: 1., y: 1. });

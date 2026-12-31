@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Implement `rstar`'s `PointDistance` for `Polygon` and `MultiPolygon`, so that an `RTree` of polygons supports nearest-neighbour, point and distance queries.
+- Implement `rstar`'s `PointDistance` for `Triangle`.
 - Fix `RTree::nearest_neighbor` returning an element other than the nearest for `Line` and `LineString`. Rounding could put `PointDistance::distance_2` above the bound that `rstar` prunes on. With `rstar` 0.8 the result can still be wrong for any element type, because the bound itself can round down.
 - Fix the `rstar` distance from a point to a `LineString` with one coordinate, which was infinite.
 - Fix the `rstar` distance from a point to an empty `LineString`, which was zero, so `RTree::nearest_neighbor_iter` returned empty elements first. It is now infinite.
