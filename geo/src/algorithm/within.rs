@@ -34,6 +34,10 @@ use crate::algorithm::Contains;
 /// ```
 ///
 /// [DE-9IM]: https://en.wikipedia.org/wiki/DE-9IM
+///
+/// # Performance Note
+///
+/// To check many geometries against the same containing geometry, index the containing geometry. See [`Contains`].
 pub trait Within<Other> {
     fn is_within(&self, b: &Other) -> bool;
 }

@@ -39,6 +39,13 @@
 /// [`IntersectionMatrix::is_covers`](crate::algorithm::relate::IntersectionMatrix::is_covers);
 /// However, [`Covers`] may be faster for checking if geometries are covered by `Point`, `Line`, `Rect` and `Triangle`
 ///
+/// To check many geometries against the same `Polygon` or `MultiPolygon`, index it once:
+///
+/// - For points, use [`IntervalTreeMultiPolygon`] and its `intersects` method, which includes the boundary.
+/// - For other geometries, use [`PreparedGeometry`] and `prepared.relate(&other).is_covers()`.
+///
+/// [`IntervalTreeMultiPolygon`]: crate::indexed::IntervalTreeMultiPolygon
+/// [`PreparedGeometry`]: crate::indexed::PreparedGeometry
 pub trait Covers<Rhs = Self> {
     fn covers(&self, rhs: &Rhs) -> bool;
 }

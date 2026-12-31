@@ -1,4 +1,16 @@
 /// Calculate the minimum distance between two geometries.
+///
+/// # Performance Note
+///
+/// For Euclidean distances from many points to the same `LineString`, store its segments in an [`RTree`] and measure the
+/// distance to the nearest one. See [`ClosestPoint`] for an example.
+///
+/// To find the nearest of many geometries to a point, store them in an [`RTree`], or a [`BallTree`] if they are all points.
+/// `Polygon` and `MultiPolygon` do not support nearest-neighbour queries.
+///
+/// [`RTree`]: rstar::RTree
+/// [`ClosestPoint`]: crate::ClosestPoint
+/// [`BallTree`]: crate::BallTree
 pub trait Distance<F, Origin, Destination> {
     /// Note that not all implementations support all geometry combinations, but at least `Point` to `Point`
     /// is supported.
@@ -30,6 +42,16 @@ pub trait Distance<F, Origin, Destination> {
     ///
     /// # Notes
     /// When the calculated distance is 0 (intersecting / touching / overlapping geometries), _any_ positive `distance` value will return `True`
+    ///
+    /// # Performance Note
+    ///
+    /// To find which of many geometries are within a Euclidean distance of a point, store them in an [`RTree`] and use
+    /// [`locate_within_distance`], which takes the **squared** distance. `Polygon` and `MultiPolygon` do not support this query.
+    /// If they are all points, [`BallTree::within_radius`] takes the distance itself.
+    ///
+    /// [`RTree`]: rstar::RTree
+    /// [`locate_within_distance`]: rstar::RTree::locate_within_distance
+    /// [`BallTree::within_radius`]: crate::BallTree::within_radius
     fn distance_within(&self, origin: Origin, destination: Destination, distance: F) -> bool
     where
         F: PartialOrd,

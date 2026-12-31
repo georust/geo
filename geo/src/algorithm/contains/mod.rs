@@ -47,6 +47,18 @@
 /// Checking many points against many polygons (or many points against a `MultiPolygon`) will be less
 /// efficient than building `Multi-` versions (if possible) and checking those.
 ///
+/// To check many geometries against the same `Polygon` or `MultiPolygon`, index it once:
+///
+/// - For points, use [`IntervalTreeMultiPolygon`].
+/// - For other geometries, use [`PreparedGeometry`] and `prepared.relate(&other).is_contains()`.
+///
+/// To find which of many polygons contain a geometry, store the polygons in an [`RTree`] and check only those
+/// that [`locate_in_envelope_intersecting`] returns.
+///
+/// [`IntervalTreeMultiPolygon`]: crate::indexed::IntervalTreeMultiPolygon
+/// [`PreparedGeometry`]: crate::indexed::PreparedGeometry
+/// [`RTree`]: rstar::RTree
+/// [`locate_in_envelope_intersecting`]: rstar::RTree::locate_in_envelope_intersecting
 pub trait Contains<Rhs = Self> {
     fn contains(&self, rhs: &Rhs) -> bool;
 }

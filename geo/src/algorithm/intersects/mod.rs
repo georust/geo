@@ -36,6 +36,23 @@ use crate::*;
 /// assert!(line_string_a.intersects(&line_string_b));
 /// assert!(!line_string_a.intersects(&line_string_c));
 /// ```
+///
+/// # Performance Note
+///
+/// To check many geometries against the same `Polygon` or `MultiPolygon`, index it once:
+///
+/// - For points, use [`IntervalTreeMultiPolygon`].
+/// - For lines and polygons, use the [monotone chain types], such as [`MonotoneChainPolygon`]. Both geometries must be
+///   monotone chain types.
+///
+/// To find which of many geometries intersect a geometry, store them in an [`RTree`] and check only those that
+/// [`locate_in_envelope_intersecting`] returns.
+///
+/// [`IntervalTreeMultiPolygon`]: crate::indexed::IntervalTreeMultiPolygon
+/// [monotone chain types]: crate::monotone_chain
+/// [`MonotoneChainPolygon`]: crate::MonotoneChainPolygon
+/// [`RTree`]: rstar::RTree
+/// [`locate_in_envelope_intersecting`]: rstar::RTree::locate_in_envelope_intersecting
 pub trait Intersects<Rhs = Self> {
     fn intersects(&self, rhs: &Rhs) -> bool;
 }
