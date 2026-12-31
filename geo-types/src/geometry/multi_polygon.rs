@@ -265,6 +265,21 @@ macro_rules! impl_rstar_multi_polygon {
                     .fold(::$rstar::AABB::new_empty(), |a, b| a.merged(&b))
             }
         }
+
+        impl<T> $rstar::PointDistance for MultiPolygon<T>
+        where
+            T: ::num_traits::Float + ::$rstar::RTreeNum,
+        {
+            fn distance_2(&self, point: &$crate::Point<T>) -> T {
+                self.iter()
+                    .map(|p| p.distance_2(point))
+                    .fold(T::infinity(), T::min)
+            }
+
+            fn contains_point(&self, point: &$crate::Point<T>) -> bool {
+                self.iter().any(|p| p.contains_point(point))
+            }
+        }
     };
 }
 #[cfg(feature = "rstar_0_8")]

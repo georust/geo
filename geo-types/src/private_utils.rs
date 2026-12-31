@@ -5,7 +5,7 @@
 
 use core::cmp::Ordering;
 
-use crate::{Coord, CoordFloat, CoordNum, Line, LineString, Point, Rect};
+use crate::{Coord, CoordFloat, CoordNum, Line, LineString, Point, Polygon, Rect};
 
 pub fn line_string_bounding_rect<T>(line_string: &LineString<T>) -> Option<Rect<T>>
 where
@@ -340,6 +340,51 @@ where
     } else {
         RingPosition::Inside
     }
+}
+
+fn robust_orient2d<T>(p: Coord<T>, q: Coord<T>, r: Coord<T>) -> Ordering
+where
+    T: CoordFloat,
+{
+    let [p, q, r] = [p, q, r].map(|coord| robust::Coord {
+        x: coord.x.to_f64().unwrap(),
+        y: coord.y.to_f64().unwrap(),
+    });
+    robust::orient2d(p, q, r)
+        .partial_cmp(&0.0)
+        .unwrap_or(Ordering::Equal)
+}
+
+/// Whether `coord` is in the interior or on the boundary of `polygon`.
+pub(crate) fn polygon_intersects_coord<T>(polygon: &Polygon<T>, coord: Coord<T>) -> bool
+where
+    T: CoordFloat,
+{
+    let position = |ring: &LineString<T>| ring_position(coord, &ring.0, robust_orient2d);
+    match position(polygon.exterior()) {
+        RingPosition::Outside => false,
+        RingPosition::OnBoundary => true,
+        RingPosition::Inside => polygon
+            .interiors()
+            .iter()
+            .all(|hole| position(hole) != RingPosition::Inside),
+    }
+}
+
+/// The distance from `point` to `polygon`, which is zero inside the polygon and infinite where no
+/// ring has a segment.
+pub(crate) fn point_polygon_euclidean_distance<T>(point: Point<T>, polygon: &Polygon<T>) -> T
+where
+    T: CoordFloat,
+{
+    if polygon_intersects_coord(polygon, point.0) {
+        return T::zero();
+    }
+    core::iter::once(polygon.exterior())
+        .chain(polygon.interiors())
+        .flat_map(|ring| ring.lines())
+        .map(|line| line_segment_distance(point.0, line.start, line.end))
+        .fold(T::infinity(), T::min)
 }
 
 #[cfg(test)]
