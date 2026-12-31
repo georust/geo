@@ -48,7 +48,8 @@ pub trait CoordinatePosition {
         // ― OpenGIS Simple Feature Access § 6.1.15.1
         if boundary_count % 2 == 1 {
             CoordPos::OnBoundary
-        } else if is_inside {
+        } else if is_inside || boundary_count > 0 {
+            // Boundaries that cancel leave the coord in the interior.
             CoordPos::Inside
         } else {
             CoordPos::Outside
@@ -58,6 +59,7 @@ pub trait CoordinatePosition {
     // impls of this trait must:
     //  1. set `is_inside = true` if `coord` is contained within the Interior of any component.
     //  2. increment `boundary_count` for each component whose Boundary contains `coord`.
+    //     Areal components count once between them, because the ‘mod 2’ rule applies to line ends.
     fn calculate_coordinate_position(
         &self,
         coord: &Coord<Self::Scalar>,
@@ -192,25 +194,21 @@ where
         is_inside: &mut bool,
         boundary_count: &mut usize,
     ) {
-        *is_inside = self
-            .to_lines()
-            .map(|l| {
-                let orientation = T::Ker::orient2d(l.start, l.end, *coord);
-                if orientation == Orientation::Collinear
-                    && point_in_rect(*coord, l.start, l.end)
-                    // If a coordinate falls *on* one of the triangle's vertices,
-                    // it will appear both as the `end` of one segment and the `start` of the next.
-                    // We only want to count one boundary crossing in that case,
-                    // so we ignore it if it falls on `l.end`,
-                    // knowing that we'll count it on some other segments `l.start`
-                    && *coord != l.end
-                {
-                    *boundary_count += 1;
-                }
-                orientation
-            })
-            .windows(2)
-            .all(|win| win[0] == win[1] && win[0] != Orientation::Collinear);
+        let lines = self.to_lines();
+        let orientations = lines.map(|line| T::Ker::orient2d(line.start, line.end, *coord));
+        let on_boundary = lines.iter().zip(orientations).any(|(line, orientation)| {
+            orientation == Orientation::Collinear && point_in_rect(*coord, line.start, line.end)
+        });
+
+        // A coord on a vertex, or on a collinear triangle, is on more than one line
+        // but on only one boundary.
+        if on_boundary {
+            *boundary_count += 1;
+        } else if orientations[0] != Orientation::Collinear
+            && orientations.windows(2).all(|win| win[0] == win[1])
+        {
+            *is_inside = true;
+        }
     }
 }
 
@@ -346,8 +344,12 @@ where
         is_inside: &mut bool,
         boundary_count: &mut usize,
     ) {
+        let mut polygon_count = 0;
         for polygon in &self.0 {
-            polygon.calculate_coordinate_position(coord, is_inside, boundary_count);
+            polygon.calculate_coordinate_position(coord, is_inside, &mut polygon_count);
+        }
+        if polygon_count > 0 {
+            *boundary_count += 1;
         }
     }
 }
@@ -363,8 +365,45 @@ where
         is_inside: &mut bool,
         boundary_count: &mut usize,
     ) {
-        for geometry in self {
-            geometry.calculate_coordinate_position(coord, is_inside, boundary_count);
+        let mut areal_count = 0;
+        let mut line_end_count = 0;
+        count_collection_boundaries(
+            self,
+            coord,
+            is_inside,
+            &mut areal_count,
+            &mut line_end_count,
+        );
+        *boundary_count += if areal_count > 0 { 1 } else { line_end_count };
+    }
+}
+
+/// Counts areal boundaries and line ends separately, across nested collections.
+fn count_collection_boundaries<T: GeoNum>(
+    collection: &GeometryCollection<T>,
+    coord: &Coord<T>,
+    is_inside: &mut bool,
+    areal_count: &mut usize,
+    line_end_count: &mut usize,
+) {
+    for geometry in collection {
+        match geometry {
+            Geometry::GeometryCollection(nested) => {
+                count_collection_boundaries(nested, coord, is_inside, areal_count, line_end_count);
+            }
+            Geometry::Polygon(_)
+            | Geometry::MultiPolygon(_)
+            | Geometry::Rect(_)
+            | Geometry::Triangle(_) => {
+                geometry.calculate_coordinate_position(coord, is_inside, areal_count);
+            }
+            Geometry::Point(_)
+            | Geometry::MultiPoint(_)
+            | Geometry::Line(_)
+            | Geometry::LineString(_)
+            | Geometry::MultiLineString(_) => {
+                geometry.calculate_coordinate_position(coord, is_inside, line_end_count);
+            }
         }
     }
 }
@@ -458,7 +497,7 @@ where
 mod test {
     use super::*;
     use crate::algorithm::Convert;
-    use crate::{coord, line_string, point, polygon, wkt};
+    use crate::{Relate, Validation, coord, line_string, point, polygon, wkt};
 
     #[test]
     fn test_empty_poly() {
@@ -682,11 +721,12 @@ mod test {
             CoordPos::OnBoundary
         );
 
-        // in boundary of first and second, so considered *not* in the boundary by mod 2 rule
+        // in boundary of first and second, so considered *not* in the boundary by mod 2 rule,
+        // and so in the interior
         let shared_start = Coord::zero();
         assert_eq!(
             multi_line_string.coordinate_position(&shared_start),
-            CoordPos::Outside
+            CoordPos::Inside
         );
 
         // *in* the first line, on the boundary of the third line
@@ -756,6 +796,22 @@ mod test {
     }
 
     #[test]
+    fn degenerate_triangle_is_its_own_boundary() {
+        let on_two_lines = wkt!(POINT(1. 0.)).0;
+        let collinear = wkt!(TRIANGLE(0. 0.,4. 0.,2. 0.));
+        assert_eq!(
+            collinear.coordinate_position(&on_two_lines),
+            CoordPos::OnBoundary
+        );
+
+        let single_point = wkt!(TRIANGLE(1. 0.,1. 0.,1. 0.));
+        assert_eq!(
+            single_point.coordinate_position(&on_two_lines),
+            CoordPos::OnBoundary
+        );
+    }
+
+    #[test]
     fn test_collection() {
         let triangle = Triangle::new((0.0, 0.0).into(), (5.0, 10.0).into(), (10.0, 0.0).into());
         let rect = Rect::new((0.0, 0.0), (10.0, 10.0));
@@ -782,7 +838,81 @@ mod test {
         //  boundary of both
         assert_eq!(
             collection.coordinate_position(&coord! { x: 5.0, y: 10.0 }),
-            CoordPos::Outside
+            CoordPos::OnBoundary
         );
+    }
+
+    #[test]
+    fn polygons_that_touch_are_on_the_boundary() {
+        let shared = wkt!(POINT(2. 2.)).0;
+
+        let two = wkt!(MULTIPOLYGON(
+            ((0. 0.,2. 0.,2. 2.,0. 2.,0. 0.)),
+            ((2. 2.,4. 2.,4. 4.,2. 4.,2. 2.))
+        ));
+        assert!(two.is_valid());
+        assert_eq!(two.coordinate_position(&shared), CoordPos::OnBoundary);
+
+        let collection = GeometryCollection::from(two.0);
+        assert_eq!(
+            collection.coordinate_position(&shared),
+            CoordPos::OnBoundary
+        );
+    }
+
+    #[test]
+    fn collection_line_ends() {
+        let shared = wkt!(POINT(2. 2.)).0;
+
+        let two_ends = wkt!(GEOMETRYCOLLECTION(
+            LINESTRING(0. 0.,2. 2.),
+            LINESTRING(2. 2.,4. 0.)
+        ));
+        assert_eq!(two_ends.coordinate_position(&shared), CoordPos::Inside);
+
+        let polygon_and_line = wkt!(GEOMETRYCOLLECTION(
+            POLYGON((8. 8.,9. 8.,9. 9.,8. 8.)),
+            LINESTRING(0. 0.,2. 2.)
+        ));
+        let nested = GeometryCollection::from(vec![
+            Geometry::GeometryCollection(polygon_and_line),
+            wkt!(LINESTRING(2. 2.,4. 0.)).into(),
+        ]);
+        assert_eq!(nested.coordinate_position(&shared), CoordPos::Inside);
+
+        // The line end does not cancel the boundary of the polygon.
+        let polygon_and_end = wkt!(GEOMETRYCOLLECTION(
+            POLYGON((0. 0.,2. 0.,2. 2.,0. 2.,0. 0.)),
+            LINESTRING(2. 2.,4. 4.)
+        ));
+        assert_eq!(
+            polygon_and_end.coordinate_position(&shared),
+            CoordPos::OnBoundary
+        );
+
+        let nested_polygon = GeometryCollection::from(vec![
+            Geometry::GeometryCollection(wkt!(GEOMETRYCOLLECTION(
+                POLYGON((0. 0.,2. 0.,2. 2.,0. 2.,0. 0.))
+            ))),
+            wkt!(LINESTRING(2. 2.,4. 4.)).into(),
+        ]);
+        assert_eq!(
+            nested_polygon.coordinate_position(&shared),
+            CoordPos::OnBoundary
+        );
+    }
+
+    #[test]
+    fn triangle_does_not_reset_the_position_in_a_collection() {
+        let collection = wkt!(GEOMETRYCOLLECTION(
+            POLYGON((0. 0.,4. 0.,4. 4.,0. 4.,0. 0.)),
+            TRIANGLE(10. 10.,12. 10.,10. 12.)
+        ));
+        let inside_polygon = wkt!(POINT(2. 2.));
+        assert_eq!(
+            collection.coordinate_position(&inside_polygon.0),
+            CoordPos::Inside
+        );
+        assert!(collection.relate(&inside_polygon).is_contains());
     }
 }
