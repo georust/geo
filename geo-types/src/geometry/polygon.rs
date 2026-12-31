@@ -667,6 +667,28 @@ macro_rules! impl_rstar_polygon {
                 self.exterior.envelope()
             }
         }
+
+        impl<T> $rstar::PointDistance for Polygon<T>
+        where
+            T: ::num_traits::Float + ::$rstar::RTreeNum,
+        {
+            fn distance_2(&self, point: &Point<T>) -> T {
+                // No smaller than the distance to the empty envelope, as `rstar` requires.
+                if self.exterior.0.is_empty() {
+                    return T::infinity();
+                }
+                let d = crate::private_utils::point_polygon_euclidean_distance(*point, self);
+                // The upper bound on the result is explained in the impl for `Line`.
+                self.exterior
+                    .points()
+                    .map(|vertex| ::$rstar::PointDistance::distance_2(&vertex, point))
+                    .fold(d.powi(2), T::min)
+            }
+
+            fn contains_point(&self, point: &Point<T>) -> bool {
+                crate::private_utils::polygon_intersects_coord(self, point.0)
+            }
+        }
     };
 }
 

@@ -1902,4 +1902,69 @@ mod test {
             assert_relative_eq!(closed_form, via_polygons, epsilon = 1e-9);
         }
     }
+
+    fn assert_rstar_queries_match_euclidean<F>()
+    where
+        F: GeoFloat + rstar::RTreeNum + approx::RelativeEq<Epsilon = F>,
+    {
+        use crate::{MapCoords, Scale};
+        use rand::{RngExt, SeedableRng};
+        use rstar::{PointDistance, RTree};
+
+        let mut rng = rand_pcg::Pcg64::seed_from_u64(1);
+        let to_f = |c: Coord<f64>| coord! { x: F::from(c.x).unwrap(), y: F::from(c.y).unwrap() };
+        // Star-shaped polygons, mostly concave, each with a hole
+        let polygons: Vec<Polygon<F>> = (0..100)
+            .map(|_| {
+                let center =
+                    coord! { x: rng.random_range(0.0..50.), y: rng.random_range(0.0..50.) };
+                let shell: LineString = (0..12)
+                    .map(|i| {
+                        let (sin, cos) = (f64::from(i) * std::f64::consts::TAU / 12.).sin_cos();
+                        center + coord! { x: cos, y: sin } * rng.random_range(1.0..5.)
+                    })
+                    .collect();
+                let hole = shell.scale_around_point(0.5, 0.5, center);
+                Polygon::new(shell, vec![hole]).map_coords(to_f)
+            })
+            .collect();
+        let tree = RTree::bulk_load(polygons.clone());
+        // `distance_2` squares a rounded distance.
+        let max_relative = F::from(4).unwrap() * F::epsilon();
+
+        for _ in 0..500 {
+            let point = Point(to_f(
+                coord! { x: rng.random_range(-10.0..60.), y: rng.random_range(-10.0..60.) },
+            ));
+            for polygon in &polygons {
+                let distance = Euclidean.distance(&point, polygon);
+                approx::assert_relative_eq!(
+                    polygon.distance_2(&point),
+                    distance * distance,
+                    max_relative = max_relative
+                );
+                assert_eq!(polygon.contains_point(&point), polygon.intersects(&point));
+            }
+            let nearest = polygons
+                .iter()
+                .map(|polygon| Euclidean.distance(&point, polygon))
+                .fold(F::infinity(), F::min);
+            let found = tree.nearest_neighbor(point).unwrap();
+            approx::assert_relative_eq!(
+                Euclidean.distance(&point, found),
+                nearest,
+                max_relative = max_relative
+            );
+            assert_eq!(
+                tree.locate_all_at_point(point).count(),
+                polygons.iter().filter(|p| p.intersects(&point)).count()
+            );
+        }
+    }
+
+    #[test]
+    fn rstar_polygon_queries_match_euclidean_distance() {
+        assert_rstar_queries_match_euclidean::<f32>();
+        assert_rstar_queries_match_euclidean::<f64>();
+    }
 }

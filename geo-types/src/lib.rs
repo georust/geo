@@ -527,6 +527,101 @@ mod tests {
         assert_eq!(neighbors, [&line_string, &empty]);
     }
 
+    #[cfg(any(
+        feature = "rstar_0_8",
+        feature = "rstar_0_9",
+        feature = "rstar_0_10",
+        feature = "rstar_0_11",
+        feature = "rstar_0_12",
+        feature = "rstar_0_13",
+        feature = "rstar_0_14"
+    ))]
+    macro_rules! test_rstar_polygon_distance {
+        ($name:ident, $rstar:ident) => {
+            #[test]
+            fn $name() {
+                use $rstar::PointDistance;
+
+                let square = wkt!(POLYGON(
+                    (0. 0.,10. 0.,10. 10.,0. 10.,0. 0.),
+                    (2. 2.,2. 8.,8. 8.,8. 2.,2. 2.)
+                ));
+                let triangle = wkt!(POLYGON((20. 0.,24. 0.,20. 4.,20. 0.)));
+                let empty: Polygon = wkt!(POLYGON EMPTY);
+                let both = MultiPolygon::new(vec![square.clone(), triangle.clone()]);
+
+                for (point, to_square, to_triangle) in [
+                    // Interior
+                    (wkt!(POINT(1. 5.)), 0., 362.),
+                    // Exterior ring
+                    (wkt!(POINT(10. 5.)), 0., 101.),
+                    // Interior ring
+                    (wkt!(POINT(2. 5.)), 0., 325.),
+                    // Hole
+                    (wkt!(POINT(5. 4.)), 4., 225.),
+                    // Outside: a segment is nearest to the square, a vertex to the triangle
+                    (wkt!(POINT(13. 5.)), 9., 50.),
+                ] {
+                    assert_relative_eq!(square.distance_2(&point), to_square);
+                    assert_relative_eq!(triangle.distance_2(&point), to_triangle);
+                    assert_relative_eq!(both.distance_2(&point), to_square);
+                    assert_eq!(square.contains_point(&point), to_square == 0.);
+                    assert_eq!(both.contains_point(&point), to_square == 0.);
+
+                    assert_eq!(empty.distance_2(&point), f64::INFINITY);
+                    assert!(!empty.contains_point(&point));
+                }
+                // The square of the rounded distance is 5.000000000000001.
+                let vertex_nearest = wkt!(POLYGON((1. 2.,3. 4.,1. 4.,1. 2.)));
+                assert_eq!(vertex_nearest.distance_2(&wkt!(POINT(0. 0.))), 5.);
+
+                let no_members = MultiPolygon::<f64>::new(vec![]);
+                assert_eq!(no_members.distance_2(&wkt!(POINT(0. 0.))), f64::INFINITY);
+            }
+        };
+    }
+
+    #[cfg(feature = "rstar_0_8")]
+    test_rstar_polygon_distance!(rstar_polygon_distance_0_8, rstar_0_8);
+    #[cfg(feature = "rstar_0_9")]
+    test_rstar_polygon_distance!(rstar_polygon_distance_0_9, rstar_0_9);
+    #[cfg(feature = "rstar_0_10")]
+    test_rstar_polygon_distance!(rstar_polygon_distance_0_10, rstar_0_10);
+    #[cfg(feature = "rstar_0_11")]
+    test_rstar_polygon_distance!(rstar_polygon_distance_0_11, rstar_0_11);
+    #[cfg(feature = "rstar_0_12")]
+    test_rstar_polygon_distance!(rstar_polygon_distance_0_12, rstar_0_12);
+    #[cfg(feature = "rstar_0_13")]
+    test_rstar_polygon_distance!(rstar_polygon_distance_0_13, rstar_0_13);
+    #[cfg(feature = "rstar_0_14")]
+    test_rstar_polygon_distance!(rstar_polygon_distance_0_14, rstar_0_14);
+
+    #[cfg(feature = "rstar_0_14")]
+    #[test]
+    fn rstar_polygon_queries() {
+        use rstar_0_14::RTree;
+
+        let with_hole = wkt!(POLYGON(
+            (0. 0.,10. 0.,10. 10.,0. 10.,0. 0.),
+            (2. 2.,2. 8.,8. 8.,8. 2.,2. 2.)
+        ));
+        let triangle = wkt!(POLYGON((20. 0.,24. 0.,20. 4.,20. 0.)));
+        let empty = wkt!(POLYGON EMPTY);
+        let tree = RTree::bulk_load(vec![empty.clone(), triangle.clone(), with_hole.clone()]);
+
+        let in_hole = wkt!(POINT(5. 4.));
+        assert_eq!(tree.locate_at_point(wkt!(POINT(1. 5.))), Some(&with_hole));
+        assert_eq!(tree.locate_at_point(in_hole), None);
+        assert_eq!(
+            tree.nearest_neighbor_iter(in_hole).collect::<Vec<_>>(),
+            [&with_hole, &triangle, &empty]
+        );
+        assert_eq!(
+            tree.locate_within_distance(in_hole, 4.).collect::<Vec<_>>(),
+            [&with_hole]
+        );
+    }
+
     #[test]
     fn test_rects() {
         let r = Rect::new(coord! { x: -1., y: -1. }, coord! { x: 1., y: 1. });
