@@ -283,6 +283,24 @@ macro_rules! impl_rstar_triangle {
                 ::$rstar::AABB::from_corners(bounding_rect.min().into(), bounding_rect.max().into())
             }
         }
+
+        impl<T> ::$rstar::PointDistance for Triangle<T>
+        where
+            T: ::num_traits::Float + ::$rstar::RTreeNum,
+        {
+            fn distance_2(&self, point: &Point<T>) -> T {
+                let d = crate::private_utils::point_triangle_euclidean_distance(*point, self);
+                // The upper bound on the result is explained in the impl for `Line`.
+                self.to_array()
+                    .into_iter()
+                    .map(|vertex| ::$rstar::PointDistance::distance_2(&Point(vertex), point))
+                    .fold(d.powi(2), T::min)
+            }
+
+            fn contains_point(&self, point: &Point<T>) -> bool {
+                crate::private_utils::triangle_intersects_coord(self, point.0)
+            }
+        }
     };
 }
 
