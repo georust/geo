@@ -6,6 +6,8 @@
   - <https://github.com/georust/geo/issues/1657>
 - FIX: `triangle_winding_order` uses the robust orientation predicate, so it agrees with `Winding::winding_order`. It used to return `Some(Clockwise)` for some degenerate triangles, such as one with two identical vertices, and could get the winding of a nearly collinear triangle wrong.
   - <https://github.com/georust/geo/issues/1608>
+- FIX: `MultiPolygon::contains(&MultiPoint)` and `IntervalTreeMultiPolygon` no longer treat a point in a hole as inside when the hole is wound the same way as the exterior.
+  - <https://github.com/georust/geo/issues/1678>
 
 ## 0.34.0 - 2026-11.24
 

@@ -347,4 +347,29 @@ mod test {
         // Point in the solid part should be contained
         assert!(hollow_square_index.contains(&Coord { x: 1.5, y: 0.0 }));
     }
+
+    #[test]
+    fn test_hole_with_any_winding_does_not_contain_multipoint() {
+        let shell = wkt!(LINESTRING(0. 0.,6. 0.,6. 6.,0. 6.,0. 0.));
+        let hole = wkt!(LINESTRING(1. 1.,5. 1.,5. 5.,1. 5.,1. 1.));
+        let island = wkt!(LINESTRING(2. 2.,4. 2.,4. 4.,2. 4.,2. 2.));
+        let windings = |ring: LineString| {
+            let reversed = LineString::new(ring.0.iter().rev().copied().collect());
+            [ring, reversed]
+        };
+
+        for shell in windings(shell) {
+            for hole in windings(hole.clone()) {
+                for island in windings(island.clone()) {
+                    let mp = MultiPolygon::new(vec![
+                        Polygon::new(shell.clone(), vec![hole.clone()]),
+                        Polygon::new(island, vec![]),
+                    ]);
+                    assert!(mp.contains(&wkt!(MULTIPOINT(0.5 3.,3. 3.))));
+                    assert!(!mp.contains(&wkt!(MULTIPOINT(1.5 3.))));
+                    assert!(!mp.contains(&wkt!(MULTIPOINT(0.5 3.,1.5 3.))));
+                }
+            }
+        }
+    }
 }
