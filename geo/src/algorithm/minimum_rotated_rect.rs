@@ -53,7 +53,7 @@ where
         // Pick a hull vertex and translate it to the origin to improve precision
         let (_, vertices) = hull.exterior().0.split_last()?;
         let origin = *vertices.first()?;
-        let (mut right, mut top, mut left) = (0, 1, None);
+        let (mut right, mut top, mut left) = (0, 0, 0);
 
         // Scanning is cheaper for small hulls. Nearly collinear inputs can
         // also produce a hull with backtracking edges that break the calipers.
@@ -73,7 +73,7 @@ where
             (min_x, max_x, min_y, max_y)
         };
 
-        for edge in hull.exterior().lines() {
+        for (i, edge) in hull.exterior().lines().enumerate() {
             let (dx, dy) = edge.delta().x_y();
             let norm = dx.hypot(dy);
             if norm.is_zero() {
@@ -85,11 +85,15 @@ where
                 let project_x = |p: Coord<T>| p.x * ux + p.y * uy;
                 let project_y = |p: Coord<T>| -p.x * uy + p.y * ux;
 
-                // The CCW hull lies to the left of each edge. As the edge rotates,
-                // the three other support points advance in the same order.
-                let max_x = project_x(support(vertices, &mut right, project_x) - origin);
-                let max_y = project_y(support(vertices, &mut top, project_y) - origin);
-                let left_point = support(vertices, left.get_or_insert(top), |d| -project_x(d));
+                // Keep supports in CCW order even when rounding makes a nearly
+                // collinear edge appear to project backwards.
+                let end = i + vertices.len();
+                right = right.max(i + 1);
+                let max_x = project_x(support(vertices, &mut right, end, project_x) - origin);
+                top = top.max(right);
+                let max_y = project_y(support(vertices, &mut top, end, project_y) - origin);
+                left = left.max(top);
+                let left_point = support(vertices, &mut left, end, |d| -project_x(d));
                 let min_x = project_x(left_point - origin);
                 let min_y = project_y(edge.start - origin).min(project_y(edge.end - origin));
                 (min_x, max_x, min_y, max_y)
@@ -133,20 +137,27 @@ where
 fn support<T: CoordFloat>(
     vertices: &[Coord<T>],
     index: &mut usize,
+    end: usize,
     project: impl Fn(Coord<T>) -> T,
 ) -> Coord<T> {
-    for _ in 1..vertices.len() {
-        let next = if *index + 1 == vertices.len() {
-            0
+    // Indices span at most two laps. Wrap only for vertex lookups.
+    let vertex = |i: usize| {
+        vertices[if i < vertices.len() {
+            i
         } else {
-            *index + 1
-        };
-        if project(vertices[next] - vertices[*index]) < T::zero() {
+            i - vertices.len()
+        }]
+    };
+    let mut current = vertex(*index);
+    while *index < end {
+        let next = vertex(*index + 1);
+        if project(next - current) < T::zero() {
             break;
         }
-        *index = next;
+        *index += 1;
+        current = next;
     }
-    vertices[*index]
+    current
 }
 
 #[cfg(test)]
@@ -196,6 +207,23 @@ mod test {
                 }
             }
         }
+    }
+
+    #[test]
+    fn subdividing_edges_preserves_minimum_area() {
+        let polygon: Polygon<f64> = polygon![
+            (x: 15.9, y: 19.7), (x: 7.7, y: 13.8), (x: 1.5, y: 5.8),
+            (x: 0.7, y: 3.3), (x: 1.2, y: 1.1), (x: 9.6, y: 15.0),
+        ];
+        let ring = polygon
+            .exterior()
+            .lines()
+            .flat_map(|edge| (0..20).map(move |i| edge.start + edge.delta() * (i as f64 / 20.0)))
+            .collect();
+        let subdivided = Polygon::new(ring, vec![]);
+        let expected = polygon.minimum_rotated_rect().unwrap().unsigned_area();
+        let actual = subdivided.minimum_rotated_rect().unwrap().unsigned_area();
+        assert_relative_eq!(actual, expected, epsilon = 1e-12);
     }
 
     #[test]
