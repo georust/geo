@@ -291,7 +291,25 @@ impl<T: CoordNum> LineString<T> {
         })
     }
 
-    /// An iterator which yields the coordinates of a [`LineString`] as [Triangle]s
+    /// Return an iterator yielding one [`Triangle`] for each sliding window of
+    /// three consecutive coordinates.
+    ///
+    /// Successive triangles share two coordinates and may overlap. This method
+    /// does not triangulate a polygon. For polygon triangulation, see
+    /// [`geo::TriangulateEarcut`](https://docs.rs/geo/latest/geo/algorithm/triangulate_earcut/trait.TriangulateEarcut.html).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use geo_types::{wkt, Triangle};
+    ///
+    /// let ls = wkt!(LINESTRING(0 0,2 0,2 2,0 2));
+    /// let mut triangles = ls.triangles();
+    ///
+    /// assert_eq!(triangles.next(), Some(Triangle::new(ls[0], ls[1], ls[2])));
+    /// assert_eq!(triangles.next(), Some(Triangle::new(ls[1], ls[2], ls[3])));
+    /// assert!(triangles.next().is_none());
+    /// ```
     pub fn triangles(&'_ self) -> impl ExactSizeIterator<Item = Triangle<T>> + '_ {
         self.0.windows(3).map(|w| {
             // slice::windows(N) is guaranteed to yield a slice with exactly N elements
